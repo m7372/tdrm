@@ -1,99 +1,344 @@
 package com.alameere.drama;
 
-import android.os.Bundle;
-import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.*;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.media3.common.MediaItem;
-import androidx.media3.common.MimeTypes;
-import androidx.media3.common.PlaybackException;
-import androidx.media3.common.Player;
-import androidx.media3.common.TrackSelectionParameters;
-import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.ui.PlayerView;
-import org.json.*;
-import java.io.*;
-import java.net.*;
-import java.nio.charset.StandardCharsets;
-import java.util.*;
-import java.util.concurrent.*;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.List;
 
 public class MainActivity extends AppCompatActivity {
-    private static final String KR="https://api.dfkz.site/krmzi/";
-    private static final String MOV="https://wecima.bar/api.php";
-    private final ExecutorService io=Executors.newFixedThreadPool(4);
-    private LinearLayout root, list, tabs, playerBox, playerActions;
-    private TextView status, heading, nowPlaying;
-    private EditText search;
-    private ScrollView scroll;
-    private PlayerView playerView;
-    private ExoPlayer player;
-    private String mode="kr", currentTitle="";
-    private boolean busy=false;
-    private final ArrayList<JSONObject> currentEpisodes=new ArrayList<>();
-    private final ArrayList<JSONObject> currentServers=new ArrayList<>();
+    private FrameLayout content;
+    private final List<TextView> tabs = new ArrayList<>();
     private Updater updater;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final List<Runnable> homeRefreshers = new ArrayList<>();
+    private View homeView;
+    private GridPane krPane, latestPane;
+    private Runnable heroTick;
 
-    @Override public void onCreate(Bundle b){super.onCreate(b); getWindow().setStatusBarColor(Color.rgb(9,11,16)); getWindow().setNavigationBarColor(Color.rgb(9,11,16)); buildUi(); loadKirmizi(""); updater=new Updater(this); updater.check(false);}
-    @Override protected void onResume(){super.onResume();if(updater!=null)updater.resume();}
-    private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
-    private TextView text(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.CENTER_VERTICAL);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);t.setTextDirection(View.TEXT_DIRECTION_RTL);return t;}
-    private GradientDrawable shape(int color,int stroke){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(16));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
-    private Button button(String label,boolean primary){Button b=new Button(this);b.setText(label);b.setTextColor(Color.WHITE);b.setTextSize(13);b.setAllCaps(false);b.setMinHeight(dp(44));b.setPadding(dp(14),0,dp(14),0);b.setBackgroundResource(primary?com.alameere.drama.R.drawable.button_crimson:com.alameere.drama.R.drawable.button_outline);return b;}
-    private void buildUi(){
-        root=new LinearLayout(this);root.setOrientation(1);root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);root.setBackgroundColor(Color.rgb(9,11,16));setContentView(root);
-        LinearLayout header=new LinearLayout(this);header.setPadding(dp(18),dp(16),dp(18),dp(10));header.setGravity(Gravity.CENTER_VERTICAL);header.setOrientation(1);root.addView(header);
-        TextView brand=text("الأميري  |  DRAMA",23,Color.WHITE,true);header.addView(brand);TextView sub=text("مكتبة المشاهدة والترفيه",12,Color.rgb(230,184,92),true);header.addView(sub);Button upd=button("⟳ تحديث التطبيق",false);LinearLayout.LayoutParams ul=new LinearLayout.LayoutParams(-2,dp(38));ul.topMargin=dp(8);header.addView(upd,ul);upd.setOnClickListener(v->updater.check(true));
-        tabs=new LinearLayout(this);tabs.setPadding(dp(14),dp(8),dp(14),dp(8));tabs.setOrientation(0);root.addView(tabs);
-        Button kr=button("قرمزي التركي",true), movies=button("الأميري Movies",false), latest=button("آخر الحلقات",false);
-        tabs.addView(kr,new LinearLayout.LayoutParams(0,dp(46),1));tabs.addView(movies,new LinearLayout.LayoutParams(0,dp(46),1));tabs.addView(latest,new LinearLayout.LayoutParams(0,dp(46),1));
-        kr.setOnClickListener(v->{mode="kr";loadKirmizi("");});movies.setOnClickListener(v->{mode="movies";loadMovies("");});latest.setOnClickListener(v->{mode="kr";loadLatest();});
-        LinearLayout searchRow=new LinearLayout(this);searchRow.setPadding(dp(14),dp(4),dp(14),dp(8));searchRow.setOrientation(0);root.addView(searchRow);
-        search=new EditText(this);search.setSingleLine(true);search.setTextColor(Color.WHITE);search.setHintTextColor(Color.GRAY);search.setHint("ابحث عن مسلسل أو فيلم...");search.setTextSize(14);search.setPadding(dp(14),0,dp(14),0);search.setBackground(shape(Color.rgb(20,24,33),Color.rgb(57,66,81)));searchRow.addView(search,new LinearLayout.LayoutParams(0,dp(48),1));
-        Button go=button("بحث",true);searchRow.addView(go,new LinearLayout.LayoutParams(dp(78),dp(48)));go.setOnClickListener(v->{String q=search.getText().toString().trim();if(mode.equals("movies"))loadMovies(q);else loadKirmizi(q);});
-        status=text("جاهز للاتصال بالمكتبة",12,Color.rgb(230,184,92),false);status.setPadding(dp(18),dp(4),dp(18),dp(8));root.addView(status);
-        scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));list=new LinearLayout(this);list.setOrientation(1);list.setPadding(dp(14),dp(6),dp(14),dp(20));scroll.addView(list);
-        playerBox=new LinearLayout(this);playerBox.setOrientation(1);playerBox.setPadding(dp(12),dp(8),dp(12),dp(10));playerBox.setBackground(shape(Color.rgb(20,24,33),Color.rgb(181,31,54)));playerBox.setVisibility(View.GONE);root.addView(playerBox,new LinearLayout.LayoutParams(-1,-2));
-        nowPlaying=text("المشغل الاحترافي",14,Color.WHITE,true);playerBox.addView(nowPlaying);
-        playerView=new PlayerView(this);playerView.setUseController(true);playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS);playerBox.addView(playerView,new LinearLayout.LayoutParams(-1,dp(205)));
-        playerActions=new LinearLayout(this);playerActions.setOrientation(0);playerActions.setGravity(Gravity.CENTER_VERTICAL);playerBox.addView(playerActions);
-        Button quality=button("⚙ الجودة",false),stop=button("إيقاف",false);playerActions.addView(quality,new LinearLayout.LayoutParams(0,dp(44),1));playerActions.addView(stop,new LinearLayout.LayoutParams(0,dp(44),1));quality.setOnClickListener(v->showQuality());stop.setOnClickListener(v->stopPlayer());
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Api.init(this);
+        Ui.bars(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        root.setBackgroundColor(Ui.INK);
+        Ui.insets(root);
+        setContentView(root);
+
+        // header
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 6));
+        root.addView(header);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.app_logo);
+        header.addView(logo, new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)));
+        LinearLayout brand = new LinearLayout(this); brand.setOrientation(LinearLayout.VERTICAL);
+        brand.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        TextView name = Ui.text(this, "الأميري دراما", 20, Ui.WHITE, true);
+        TextView sub = Ui.text(this, "مسلسلات وأفلام بجودة عالية", 11, Ui.GOLD, false);
+        brand.addView(name); brand.addView(sub);
+        header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView fresh = iconBtn("↻");
+        fresh.setOnClickListener(v -> refreshNew());
+        header.addView(fresh);
+        TextView upd = iconBtn("⬇");
+        upd.setOnClickListener(v -> updater.check(true));
+        header.addView(upd);
+
+        // search
+        LinearLayout sr = new LinearLayout(this);
+        sr.setGravity(Gravity.CENTER_VERTICAL);
+        sr.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), 0);
+        sr.setBackground(null);
+        root.addView(sr);
+        LinearLayout box = new LinearLayout(this);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setBackground(Ui.round(Ui.SURFACE2, Ui.dp(this, 24), Ui.LINE, Ui.dp(this, 1)));
+        box.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 6), 0);
+        sr.addView(box, new LinearLayout.LayoutParams(-1, Ui.dp(this, 48)));
+        TextView ic = Ui.text(this, "⌕", 20, Ui.MUTED, false);
+        box.addView(ic);
+        EditText search = new EditText(this);
+        search.setSingleLine(true); search.setBackground(null);
+        search.setTextColor(Ui.WHITE); search.setHintTextColor(0xFF7B8394);
+        search.setHint("ابحث عن مسلسل أو فيلم..."); search.setTextSize(14);
+        search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        box.addView(search, new LinearLayout.LayoutParams(0, -1, 1));
+        TextView go = Ui.pill(this, "بحث", true);
+        box.addView(go, new LinearLayout.LayoutParams(-2, Ui.dp(this, 38)));
+        Runnable doSearch = () -> {
+            String q = search.getText().toString().trim();
+            if (q.isEmpty()) return;
+            Nav.list(this, "نتائج: " + q, Data.K_SEARCH, q);
+        };
+        go.setOnClickListener(v -> doSearch.run());
+        search.setOnEditorActionListener((v, id, e) -> { if (id == EditorInfo.IME_ACTION_SEARCH || (e != null && e.getKeyCode() == KeyEvent.KEYCODE_ENTER)) { doSearch.run(); return true; } return false; });
+
+        // tabs
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 8));
+        hs.addView(tabRow);
+        root.addView(hs);
+        String[] names = {"الرئيسية", "قرمزي التركي", "آخر الحلقات", "الأقسام"};
+        for (int i = 0; i < names.length; i++) {
+            TextView t = Ui.pill(this, names[i], i == 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.setMarginEnd(Ui.dp(this, 8));
+            final int idx = i;
+            t.setOnClickListener(v -> selectTab(idx));
+            tabRow.addView(t, lp); tabs.add(t);
+        }
+
+        content = new FrameLayout(this);
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        selectTab(0);
+
+        updater = new Updater(this);
+        updater.check(false);
     }
-    private void setBusy(String s){busy=true;status.setText("◌ "+s);}
-    private void setDone(String s){busy=false;status.setText("✓ "+s);}
-    private void setError(String s){busy=false;status.setText("تعذر التحميل: "+s);}
-    private void clear(){list.removeAllViews();}
-    private JSONObject get(String url)throws Exception{
-        HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();c.setRequestMethod("GET");c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setRequestProperty("User-Agent",url.contains("wecima.bar")?"okhttp/4.12.0":"Mozilla/5.0 AlameereDrama/1.0");c.setRequestProperty("Accept","application/json, text/plain, */*");if(url.contains("wecima.bar")){c.setRequestProperty("X-App-Key","sv_x9k2m7p4q8n3r6t1w5y0z");c.setRequestProperty("X-App-Sig","0de08ec6cd0526dcc699041ed8e6dfb3");c.setRequestProperty("X-App-Chk","cebe2159");c.setRequestProperty("X-Device-ID","3b29c9ef4e872d8a");c.setRequestProperty("X-Device-Name","Samsung SM-S901B");}
-        int code=c.getResponseCode();InputStream in=code>=200&&code<300?c.getInputStream():c.getErrorStream();ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);in.close();String body=out.toString("UTF-8");if(code<200||code>=300)throw new IOException("HTTP "+code+" — "+body.substring(0,Math.min(120,body.length())));return new JSONObject().put("_raw",body);
+
+    private TextView iconBtn(String s) {
+        TextView b = Ui.text(this, s, 18, Ui.WHITE, true);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(Ui.round(Ui.SURFACE2, Ui.dp(this, 21), Ui.LINE, Ui.dp(this, 1)));
+        b.setForeground(Ui.ripple(Ui.dp(this, 21)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
+        lp.setMarginStart(Ui.dp(this, 8));
+        b.setLayoutParams(lp);
+        return b;
     }
-    private String enc(String s){try{return URLEncoder.encode(s,"UTF-8");}catch(Exception e){return s;}}
-    private JSONArray findArray(Object o){if(o instanceof JSONArray)return (JSONArray)o;if(o instanceof JSONObject){JSONObject j=(JSONObject)o;String[] keys={"data","results","series","items","episodes","posts","list","servers","sources","channels"};for(String k:keys){Object x=j.opt(k);if(x instanceof JSONArray)return (JSONArray)x;if(x instanceof JSONObject){JSONArray a=findArray(x);if(a!=null)return a;}}for(Iterator<String>it=j.keys();it.hasNext();){Object x=j.opt(it.next());if(x instanceof JSONArray)return (JSONArray)x;}}return null;}
-    private JSONObject parseRaw(JSONObject wrap)throws Exception{String raw=wrap.optString("_raw");Object o=new JSONTokener(raw).nextValue();if(o instanceof JSONObject)return (JSONObject)o;if(o instanceof JSONArray)return new JSONObject().put("data",o);throw new JSONException("استجابة غير مفهومة من الخادم");}
-    private String val(JSONObject j,String...keys){for(String k:keys){Object x=j.opt(k);if(x!=null&&x!=JSONObject.NULL){String s=String.valueOf(x).trim();if(!s.isEmpty()&&!s.equals("null"))return s;}}return "";}
-    private void loadKirmizi(String q){setBusy("جاري جلب المسلسلات التركية...");clear();io.execute(()->{try{String url=KR+(q.isEmpty()?"":"?q="+enc(q));JSONObject data=parseRaw(get(url));JSONArray a=findArray(data);if(a==null)throw new Exception("لم أتعرف على قائمة المسلسلات في رد API");runOnUiThread(()->{renderSeries(a);setDone("تم تحميل "+a.length()+" نتيجة");});}catch(Exception e){runOnUiThread(()->{setError(e.getMessage());showEmpty("تعذر جلب المكتبة. تحقق من اتصال الإنترنت أو استجابة API.");});}});}
-    private void loadLatest(){setBusy("جاري جلب أحدث الحلقات...");clear();io.execute(()->{try{JSONObject d=parseRaw(get(KR+"?action=lastep"));JSONArray a=findArray(d);if(a==null)throw new Exception("لم تظهر قائمة الحلقات في استجابة API");runOnUiThread(()->{renderEpisodes(a);setDone("أحدث الحلقات: "+a.length());});}catch(Exception e){runOnUiThread(()->{setError(e.getMessage());showEmpty("تعذر تحميل أحدث الحلقات.");});}});}
-    private void renderSeries(JSONArray a){clear();for(int i=0;i<a.length();i++){JSONObject j=a.optJSONObject(i);if(j==null)continue;String id=val(j,"id","series_id","sid","slug"),title=val(j,"title","name","series_name","ar_name");if(title.isEmpty())title="مسلسل تركي";final String fid=id,ftitle=title;card(ftitle,val(j,"description","story","year"),()->loadSeriesDetails(fid,ftitle));}}
-    private void loadSeriesDetails(String id,String title){if(id.isEmpty()){toast("لا يوجد معرّف للمسلسل");return;}setBusy("جاري تحميل تفاصيل "+title);clear();io.execute(()->{try{JSONObject d=parseRaw(get(KR+"series.php?id="+enc(id)));JSONArray eps=findArray(d);runOnUiThread(()->{card(title,"تفاصيل المسلسل والحلقات",null);if(eps==null||eps.length()==0){setError("لم يتم العثور على الحلقات");showEmpty("استجابة تفاصيل المسلسل لا تحتوي قائمة حلقات واضحة.");}else{renderEpisodes(eps);setDone("تم تحميل "+eps.length()+" حلقة");}});}catch(Exception e){runOnUiThread(()->{setError(e.getMessage());showEmpty("تعذر تحميل تفاصيل المسلسل.");});}});}
-    private void renderEpisodes(JSONArray a){clear();for(int i=0;i<a.length();i++){JSONObject j=a.optJSONObject(i);if(j==null)continue;String id=val(j,"id","epid","episode_id","episodeId"),title=val(j,"title","name","episode_name");if(title.isEmpty())title="الحلقة "+(i+1);final String fid=id,ftitle=title;card(ftitle,val(j,"description","date","season"),()->loadServers(fid,ftitle));}}
-    private void loadServers(String id,String title){if(id.isEmpty()){toast("لا يوجد معرّف للحلقة");return;}setBusy("جاري استخراج سيرفرات الحلقة...");io.execute(()->{try{JSONObject d=parseRaw(get(KR+"ep.php?epid="+enc(id)));JSONArray a=findArray(d);if(a==null)throw new Exception("لم أتعرف على قائمة السيرفرات");runOnUiThread(()->{currentServers.clear();for(int i=0;i<a.length();i++)if(a.optJSONObject(i)!=null)currentServers.add(a.optJSONObject(i));showServers(title);setDone("تم العثور على "+currentServers.size()+" سيرفر");});}catch(Exception e){runOnUiThread(()->{setError(e.getMessage());showEmpty("تعذر استخراج روابط المشاهدة.");});}});}
-    private void showServers(String title){clear();card(title,"اختر سيرفر المشاهدة — يبدأ التشغيل بأقل جودة متاحة",null);for(int i=0;i<currentServers.size();i++){JSONObject s=currentServers.get(i);String label=val(s,"quality","name","label","server","title");if(label.isEmpty())label="السيرفر "+(i+1);String url=val(s,"url","link","src","file","embed");final String f=url;card(label,url.isEmpty()?"رابط غير متاح":url,()->play(f,title));if(i==0&&!url.isEmpty())play(url,title);}}
-    private void loadMovies(String q){mode="movies";setBusy("جاري تحميل مكتبة الأميري Movies...");clear();io.execute(()->{try{String u=MOV+"?action=posts&page=1&per_page=40"+(q.isEmpty()?"":"&search="+enc(q));JSONObject d=parseRaw(get(u));JSONArray a=d.optJSONArray("posts");if(a==null)a=findArray(d);if(a==null)throw new Exception("لم تصل قائمة الأفلام والمسلسلات");JSONArray arr=a;runOnUiThread(()->{renderMovies(arr);setDone("تم تحميل "+arr.length()+" عمل");});}catch(Exception e){runOnUiThread(()->{setError(e.getMessage());showEmpty("تعذر الاتصال بمصدر Movies. قد يكون الخادم غير متاح.");});}});}
-    private void renderMovies(JSONArray a){clear();for(int i=0;i<a.length();i++){JSONObject j=a.optJSONObject(i);if(j==null)continue;String id=val(j,"id","realid"),title=val(j,"title","name");if(title.isEmpty())title="عمل بدون عنوان";final String fid=id,ftitle=title;card(ftitle,val(j,"release-year","year","story"),()->loadMovieDetail(fid,ftitle));}}
-    private void loadMovieDetail(String id,String title){setBusy("جاري جلب تفاصيل العمل...");io.execute(()->{try{JSONObject d=parseRaw(get(MOV+"?action=posts&id="+enc(id)));JSONArray a=d.optJSONArray("posts");JSONObject post=(a!=null&&a.length()>0)?a.optJSONObject(0):new JSONObject();String seriesSlug=val(post,"series_slug","serienameslug"),seasonSlug=val(post,"season_slug");String rid=val(post,"realid","id");if(rid.isEmpty())rid=id;if(!seriesSlug.isEmpty()){JSONObject wrap=parseRaw(get(MOV+"?action=seasons&series_slug="+enc(seriesSlug)));JSONArray seasons=findArray(wrap);JSONArray result=seasons;runOnUiThread(()->{clear();card(title,"اختر الموسم",null);if(result==null||result.length()==0){loadMovieEpisodes(seasonSlug,title);}else{for(int i=0;i<result.length();i++){JSONObject season=result.optJSONObject(i);if(season==null)continue;String slug=val(season,"slug","season_slug"),name=val(season,"name","title");if(name.isEmpty())name="الموسم "+(i+1);final String fs=slug;card(name,"عرض الحلقات",()->loadMovieEpisodes(fs,title));}setDone("المواسم: "+result.length());}});}else if(!seasonSlug.isEmpty()){String fs=seasonSlug;runOnUiThread(()->loadMovieEpisodes(fs,title));}else{String finalRid=rid;runOnUiThread(()->loadMovieStream(finalRid,title));}}catch(Exception e){runOnUiThread(()->{setError(e.getMessage());showEmpty("تعذر تحميل تفاصيل العمل.");});}});}
-    private void loadMovieEpisodes(String seasonSlug,String seriesTitle){if(seasonSlug==null||seasonSlug.isEmpty()){showEmpty("لم يتم العثور على موسم أو حلقات لهذا العمل.");return;}setBusy("جاري تحميل حلقات الموسم...");io.execute(()->{try{JSONObject d=parseRaw(get(MOV+"?action=posts&season_slug="+enc(seasonSlug)+"&page=1&per_page=100"));JSONArray eps=d.optJSONArray("posts");if(eps==null)eps=findArray(d);JSONArray result=eps;runOnUiThread(()->{clear();card(seriesTitle,"حلقات الموسم",null);if(result==null||result.length()==0){showEmpty("لا توجد حلقات في هذا الموسم.");setError("قائمة الحلقات فارغة");return;}for(int i=0;i<result.length();i++){JSONObject ep=result.optJSONObject(i);if(ep==null)continue;String rid=val(ep,"realid","id"),name=val(ep,"title","name");if(name.isEmpty())name="الحلقة "+(i+1);final String fr=rid,ft=name;card(ft,"تشغيل الحلقة",()->loadMovieStream(fr,ft));}setDone("الحلقات: "+result.length());});}catch(Exception e){runOnUiThread(()->{setError(e.getMessage());showEmpty("تعذر تحميل حلقات الموسم.");});}});}
-    private void loadMovieStream(String id,String title){setBusy("جاري استخراج مصادر التشغيل...");io.execute(()->{try{JSONObject d=parseRaw(get(MOV+"?action=stream&realid="+enc(id)));ArrayList<String> urls=new ArrayList<>();String main=val(d,"url");if(!main.isEmpty())urls.add(main);JSONArray extra=d.optJSONArray("download_links_list");if(extra!=null)for(int i=0;i<extra.length();i++){JSONObject x=extra.optJSONObject(i);if(x!=null){String u=val(x,"url","link");if(!u.isEmpty()&&!urls.contains(u))urls.add(u);}}ArrayList<String> out=urls;runOnUiThread(()->{clear();card(title,"مصادر التشغيل المتاحة",null);for(int i=0;i<out.size();i++){String u=out.get(i);final String f=u;card("مصدر "+(i+1),u,()->play(f,title));if(i==0)play(u,title);}if(out.isEmpty())showEmpty("لا توجد مصادر تشغيل في استجابة المصدر.");setDone("المصادر: "+out.size());});}catch(Exception e){runOnUiThread(()->{setError(e.getMessage());showEmpty("تعذر استخراج رابط التشغيل.");});}});}
-    private void card(String title,String desc,Runnable action){LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setPadding(dp(16),dp(12),dp(16),dp(12));box.setBackground(shape(Color.rgb(20,24,33),Color.rgb(41,49,61)));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(10);list.addView(box,lp);TextView t=text(title,15,Color.WHITE,true);box.addView(t);if(desc!=null&&!desc.isEmpty()){TextView d=text(desc,11,Color.rgb(167,175,188),false);d.setMaxLines(2);d.setEllipsize(android.text.TextUtils.TruncateAt.END);LinearLayout.LayoutParams dl=new LinearLayout.LayoutParams(-1,-2);dl.topMargin=dp(4);box.addView(d,dl);}if(action!=null){box.setOnClickListener(v->action.run());box.setForeground(getDrawable(android.R.drawable.list_selector_background));}}
-    private void showEmpty(String msg){TextView t=text(msg,13,Color.LTGRAY,false);t.setGravity(Gravity.CENTER);t.setPadding(dp(18),dp(30),dp(18),dp(30));list.addView(t);}
-    private void play(String url,String title){if(url==null||url.trim().isEmpty()){toast("رابط التشغيل فارغ");return;}if(!(url.startsWith("https://")||url.startsWith("http://"))){toast("صيغة رابط غير مدعومة");return;}try{if(player!=null){player.release();player=null;}player=new ExoPlayer.Builder(this).build();playerView.setPlayer(player);player.addListener(new Player.Listener(){@Override public void onPlayerError(PlaybackException e){runOnUiThread(()->status.setText("خطأ تشغيل: "+e.getErrorCodeName()));}});MediaItem item=new MediaItem.Builder().setUri(url).setMimeType(url.toLowerCase(Locale.US).contains(".m3u8")?MimeTypes.APPLICATION_M3U8:null).build();player.setMediaItem(item);TrackSelectionParameters p=player.getTrackSelectionParameters().buildUpon().setMaxVideoBitrate(900_000).build();player.setTrackSelectionParameters(p);player.prepare();player.setPlayWhenReady(true);playerBox.setVisibility(View.VISIBLE);nowPlaying.setText("▶ "+title);scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}catch(Exception e){toast("تعذر بدء المشغل: "+e.getMessage());}}
-    private void showQuality(){if(player==null){toast("شغّل حلقة أولاً");return;}String[] opts={"تلقائي / أقل استهلاكاً","240p تقريباً","360p تقريباً","480p أو أعلى"};new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("إعداد الجودة").setItems(opts,(d,w)->{if(player==null)return;TrackSelectionParameters.Builder b=player.getTrackSelectionParameters().buildUpon();if(w==0)b.clearVideoSizeConstraints().setMaxVideoBitrate(700_000);else if(w==1)b.setMaxVideoSize(426,240).setMaxVideoBitrate(450_000);else if(w==2)b.setMaxVideoSize(640,360).setMaxVideoBitrate(850_000);else b.clearVideoSizeConstraints().setMaxVideoBitrate(Integer.MAX_VALUE);player.setTrackSelectionParameters(b.build());toast("تم تطبيق إعداد الجودة");}).show();}
-    private void stopPlayer(){if(player!=null){player.stop();player.release();player=null;}playerView.setPlayer(null);playerBox.setVisibility(View.GONE);}
-    private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
-    @Override protected void onStop(){super.onStop();if(player!=null)player.pause();}
-    @Override protected void onDestroy(){super.onDestroy();if(player!=null)player.release();io.shutdownNow();}
+
+    private void selectTab(int i) {
+        for (int k = 0; k < tabs.size(); k++) Ui.setActive(tabs.get(k), k == i);
+        content.removeAllViews();
+        switch (i) {
+            case 0: if (homeView == null) homeView = buildHome(); content.addView(homeView); break;
+            case 1: if (krPane == null) { krPane = new GridPane(this, Data.of(Data.K_KR_SERIES, null), false); krPane.reload(false); } content.addView(krPane.view); break;
+            case 2: if (latestPane == null) { latestPane = new GridPane(this, Data.of(Data.K_KR_LATEST, null), false); latestPane.reload(false); } content.addView(latestPane.view); break;
+            default: content.addView(buildCategories());
+        }
+    }
+
+    /** "تحديث المضاف حديثاً": bypasses the one-week cache for the newest lists. */
+    private void refreshNew() {
+        Toast.makeText(this, "جاري تحديث المضاف حديثاً...", Toast.LENGTH_SHORT).show();
+        for (Runnable r : homeRefreshers) r.run();
+        if (krPane != null) krPane.reload(true);
+        if (latestPane != null) latestPane.reload(true);
+    }
+
+    // ---------- home ----------
+    private View buildHome() {
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 30));
+        sv.addView(col);
+
+        FrameLayout hero = buildHero();
+        col.addView(hero);
+        addRow(col, "آخر الحلقات", "قرمزي التركي", Data.K_KR_LATEST, null, true);
+        addRow(col, "المسلسلات التركية", "قرمزي", Data.K_KR_SERIES, null, false);
+        addRow(col, "المضاف حديثاً", "الأميري Movies", Data.K_MOV_LATEST, null, false);
+        for (String c : Data.HOME_CATS) addRow(col, c, "الأميري Movies", Data.K_MOV_CAT, c, false);
+        return sv;
+    }
+
+    private final List<Item> heroItems = new ArrayList<>();
+    private int heroIdx = 0;
+    private ImageView heroImg;
+    private TextView heroTitle, heroBadge;
+    private LinearLayout heroDots;
+
+    private FrameLayout buildHero() {
+        FrameLayout f = new FrameLayout(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Ui.dp(this, 230));
+        lp.setMargins(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 10));
+        f.setLayoutParams(lp);
+        f.setBackground(Ui.round(Ui.SURFACE2, Ui.dp(this, 20), 0, 0));
+        f.setClipToOutline(true);
+        f.setForeground(Ui.ripple(Ui.dp(this, 20)));
+        heroImg = new ImageView(this); heroImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        f.addView(heroImg, new FrameLayout.LayoutParams(-1, -1));
+        View shade = new View(this);
+        shade.setBackground(Ui.grad(0xF5090B10, 0x10090B10, GradientDrawable.Orientation.BOTTOM_TOP));
+        f.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout info = new LinearLayout(this); info.setOrientation(LinearLayout.VERTICAL);
+        info.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), Ui.dp(this, 14));
+        heroBadge = Ui.text(this, "جديد", 11, Ui.INK, true);
+        heroBadge.setPadding(Ui.dp(this, 8), Ui.dp(this, 2), Ui.dp(this, 8), Ui.dp(this, 2));
+        heroBadge.setBackground(Ui.round(Ui.GOLD, Ui.dp(this, 8), 0, 0));
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-2, -2); info.addView(heroBadge, bl);
+        heroTitle = Ui.text(this, "", 22, Ui.WHITE, true);
+        heroTitle.setShadowLayer(8, 0, 2, 0xFF000000);
+        heroTitle.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
+        info.addView(heroTitle);
+        LinearLayout bottom = new LinearLayout(this); bottom.setGravity(Gravity.CENTER_VERTICAL);
+        TextView watch = Ui.pill(this, "▶  شاهد الآن", true);
+        bottom.addView(watch);
+        View sp = new View(this); bottom.addView(sp, new LinearLayout.LayoutParams(0, 1, 1));
+        heroDots = new LinearLayout(this); bottom.addView(heroDots);
+        info.addView(bottom);
+        f.addView(info, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        View.OnClickListener open = v -> { if (!heroItems.isEmpty()) Nav.open(this, heroItems.get(heroIdx)); };
+        f.setOnClickListener(open); watch.setOnClickListener(open);
+        return f;
+    }
+
+    private void setHero(List<Item> l) {
+        heroItems.clear();
+        for (int i = 0; i < Math.min(6, l.size()); i++) heroItems.add(l.get(i));
+        heroDots.removeAllViews();
+        for (int i = 0; i < heroItems.size(); i++) {
+            View d = new View(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 7), Ui.dp(this, 7));
+            lp.setMarginStart(Ui.dp(this, 4)); heroDots.addView(d, lp);
+        }
+        heroIdx = 0; showHero();
+        if (heroTick != null) ui.removeCallbacks(heroTick);
+        heroTick = new Runnable() { @Override public void run() {
+            if (!heroItems.isEmpty()) { heroIdx = (heroIdx + 1) % heroItems.size(); showHero(); }
+            ui.postDelayed(this, 5000);
+        }};
+        ui.postDelayed(heroTick, 5000);
+    }
+
+    private void showHero() {
+        if (heroItems.isEmpty()) return;
+        Item it = heroItems.get(heroIdx);
+        heroImg.setAlpha(0.3f); heroImg.animate().alpha(1f).setDuration(500).start();
+        Ui.image(heroImg, it.image);
+        heroTitle.setText(Item.clean(it.title));
+        heroBadge.setText(it.badge.isEmpty() ? "جديد" : it.badge);
+        for (int i = 0; i < heroDots.getChildCount(); i++)
+            heroDots.getChildAt(i).setBackground(Ui.round(i == heroIdx ? Ui.GOLD : 0x66FFFFFF, Ui.dp(this, 4), 0, 0));
+    }
+
+    private void addRow(LinearLayout col, String title, String source, String kind, String arg, boolean feedsHero) {
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 4));
+        View bar = new View(this); bar.setBackground(Ui.round(Ui.CRIMSON, Ui.dp(this, 2), 0, 0));
+        head.addView(bar, new LinearLayout.LayoutParams(Ui.dp(this, 4), Ui.dp(this, 20)));
+        LinearLayout tt = new LinearLayout(this); tt.setOrientation(LinearLayout.VERTICAL);
+        tt.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
+        tt.addView(Ui.text(this, title, 17, Ui.WHITE, true));
+        tt.addView(Ui.text(this, source, 10, Ui.MUTED, false));
+        head.addView(tt, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView all = Ui.text(this, "عرض الكل ‹", 12, Ui.GOLD, true);
+        all.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+        all.setOnClickListener(v -> Nav.list(this, title, kind, arg));
+        head.addView(all);
+        col.addView(head);
+
+        FrameLayout holder = new FrameLayout(this);
+        col.addView(holder, new LinearLayout.LayoutParams(-1, Ui.dp(this, 196)));
+        RecyclerView rv = new RecyclerView(this);
+        rv.setLayoutManager(new LinearLayoutManager(this, RecyclerView.HORIZONTAL, false));
+        rv.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        rv.setClipToPadding(false);
+        PosterAdapter ad = new PosterAdapter(118, it -> Nav.open(this, it));
+        rv.setAdapter(ad);
+        holder.addView(rv, new FrameLayout.LayoutParams(-1, -1));
+        ProgressBar spin = new ProgressBar(this);
+        spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Ui.CRIMSON));
+        holder.addView(spin, new FrameLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34), Gravity.CENTER));
+        TextView err = Ui.text(this, "", 12, Ui.MUTED, false);
+        err.setGravity(Gravity.CENTER); err.setVisibility(View.GONE);
+        holder.addView(err, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+
+        Data.Loader loader = Data.of(kind, arg);
+        final boolean[] forceNext = {false};
+        Runnable load = new Runnable() { @Override public void run() {
+            boolean force = forceNext[0]; forceNext[0] = false;
+            spin.setVisibility(ad.getItemCount() == 0 ? View.VISIBLE : View.GONE);
+            err.setVisibility(View.GONE);
+            Api.IO.execute(() -> {
+                try {
+                    List<Item> l = loader.load(1, force);
+                    List<Item> cut = new ArrayList<>(l.subList(0, Math.min(20, l.size())));
+                    runOnUiThread(() -> {
+                        spin.setVisibility(View.GONE); ad.set(cut);
+                        if (feedsHero) setHero(cut);
+                        if (cut.isEmpty()) { err.setText("لا يوجد محتوى حالياً"); err.setVisibility(View.VISIBLE); }
+                    });
+                } catch (Exception e) {
+                    runOnUiThread(() -> {
+                        spin.setVisibility(View.GONE);
+                        if (ad.getItemCount() == 0) { err.setText("تعذر التحميل — اضغط لإعادة المحاولة"); err.setVisibility(View.VISIBLE); }
+                    });
+                }
+            });
+        }};
+        err.setOnClickListener(v -> load.run());
+        homeRefreshers.add(() -> { forceNext[0] = true; load.run(); });
+        load.run();
+    }
+
+    // ---------- categories ----------
+    private View buildCategories() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 30));
+        sv.addView(col);
+        TextView loading = Ui.text(this, "جاري تحميل الأقسام...", 13, Ui.MUTED, false);
+        col.addView(loading);
+        Api.IO.execute(() -> {
+            List<String> names = new ArrayList<>();
+            try {
+                Object o = Api.json(Api.get(Api.MOV + "?action=categories", false));
+                JSONArray a = o instanceof JSONArray ? (JSONArray) o : new JSONArray();
+                for (int i = 0; i < a.length(); i++) { JSONObject j = a.optJSONObject(i); if (j != null) names.add(j.optString("name")); }
+            } catch (Exception ignored) {}
+            if (names.isEmpty()) for (String c : Data.HOME_CATS) names.add(c);
+            runOnUiThread(() -> {
+                col.removeView(loading);
+                LinearLayout row = null;
+                for (int i = 0; i < names.size(); i++) {
+                    if (i % 2 == 0) { row = new LinearLayout(this); col.addView(row); }
+                    String n = names.get(i);
+                    TextView t = Ui.text(this, (n.startsWith("افلام") ? "🎬  " : "📺  ") + n, 14, Ui.WHITE, true);
+                    t.setGravity(Gravity.CENTER_VERTICAL);
+                    t.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
+                    t.setBackground(Ui.grad(Ui.SURFACE2, 0xFF241A26, GradientDrawable.Orientation.RIGHT_LEFT));
+                    ((GradientDrawable) t.getBackground()).setCornerRadius(Ui.dp(this, 16));
+                    t.setForeground(Ui.ripple(Ui.dp(this, 16)));
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 64), 1);
+                    lp.setMargins(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
+                    t.setOnClickListener(v -> Nav.list(this, n, Data.K_MOV_CAT, n));
+                    row.addView(t, lp);
+                }
+                if (names.size() % 2 == 1 && row != null) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+            });
+        });
+        return sv;
+    }
+
+    @Override protected void onResume() { super.onResume(); if (updater != null) updater.resume(); }
+    @Override protected void onDestroy() { super.onDestroy(); ui.removeCallbacksAndMessages(null); }
 }
