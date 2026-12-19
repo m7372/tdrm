@@ -34,13 +34,17 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -73,6 +77,11 @@ public class PlayerActivity extends AppCompatActivity {
     private JSONObject ctx;
     private FrameLayout root, panel;
     private LinearLayout panelSeasons, panelEps;
+    // qualities of every server: resolved links + their master-playlist variants
+    private final Map<Integer, Extractor.Resolved> resolved = new HashMap<>();
+    private final Map<Integer, List<Extractor.Variant>> variants = new HashMap<>();
+    private final Set<Integer> probing = new HashSet<>();
+    private int pinH = 0, gen = 0;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -177,19 +186,57 @@ public class PlayerActivity extends AppCompatActivity {
         if (i >= servers.length()) { allFailed(); return; }
         idx = i;
         started = false;
+        Extractor.Resolved cached = resolved.get(i);
+        if (cached != null) { play(cached); return; }
         JSONObject s = servers.optJSONObject(i);
         status("جاري تجهيز " + serverName(i) + " (" + (i + 1) + "/" + servers.length() + ")...");
         final String url = s.optString("url"), ua = s.optString("ua");
+        final int g = gen;
+        probing.add(i);
         Api.IO.execute(() -> {
             Extractor.Resolved r = null;
             try { r = Extractor.resolve(url, ua); } catch (Exception ignored) {}
             final Extractor.Resolved fr = r;
+            final List<Extractor.Variant> vs = fr == null ? null : Extractor.variants(fr);
             runOnUiThread(() -> {
-                if (isFinishing()) return;
+                if (isFinishing() || g != gen) return;
+                probing.remove(i);
+                if (fr != null) { resolved.put(i, fr); variants.put(i, vs); }
+                if (idx != i) return;
                 if (fr == null) { if (autoChain) startServer(i + 1); else { status(""); webFallback(i); } }
                 else play(fr);
             });
         });
+    }
+
+    private static boolean webOnly(String u) {
+        String l = u.toLowerCase(Locale.US);
+        return l.contains("ok.ru") || l.contains("mail.ru");
+    }
+
+    /** Once playback starts, look up the qualities of the other servers in the background. */
+    private void probeOthers() {
+        final int g = gen;
+        for (int k = 0; k < servers.length(); k++) {
+            final int i = k;
+            if (resolved.containsKey(i) || probing.contains(i) || variants.containsKey(i)) continue;
+            JSONObject s = servers.optJSONObject(i);
+            final String url = s.optString("url"), ua = s.optString("ua");
+            if (webOnly(url)) continue;
+            probing.add(i);
+            Api.IO.execute(() -> {
+                Extractor.Resolved r = null;
+                try { r = Extractor.resolve(url, ua); } catch (Exception ignored) {}
+                final Extractor.Resolved fr = r;
+                final List<Extractor.Variant> vs = fr == null ? new ArrayList<>() : Extractor.variants(fr);
+                runOnUiThread(() -> {
+                    if (g != gen) return;
+                    probing.remove(i);
+                    if (fr != null) resolved.put(i, fr);
+                    variants.put(i, vs);
+                });
+            });
+        }
     }
 
     private void play(Extractor.Resolved r) {
@@ -204,7 +251,10 @@ public class PlayerActivity extends AppCompatActivity {
             try { URI u = new URI(r.referer); h.put("Origin", u.getScheme() + "://" + u.getHost()); } catch (Exception ignored) {}
             http.setDefaultRequestProperties(h);
         }
-        player = new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
+        player = new ExoPlayer.Builder(this)
+                .setBandwidthMeter(new DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(4_000_000L).build())
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
+        applyPin();
         pv.setPlayer(player);
         pv.setResizeMode(RESIZE[resizeIdx]);
         MediaItem.Builder mb = new MediaItem.Builder().setUri(r.url);
@@ -216,7 +266,7 @@ public class PlayerActivity extends AppCompatActivity {
         player.addListener(new Player.Listener() {
             @Override public void onIsPlayingChanged(boolean playing) {
                 mark.animate().alpha(playing ? 0f : 0.45f).setDuration(playing ? 900 : 400).start();
-                if (playing) { started = true; status(""); }
+                if (playing) { if (!started) probeOthers(); started = true; status(""); }
             }
             @Override public void onPlaybackStateChanged(int st) {
                 if (st == Player.STATE_BUFFERING && !started) status("جاري التحميل من " + serverName(idx) + "...");
@@ -249,37 +299,68 @@ public class PlayerActivity extends AppCompatActivity {
         qualityTv.setText(label);
     }
 
+    private static String qLabel(int h) {
+        return h >= 2100 ? "4K" : h >= 1400 ? "1440p" : h >= 1000 ? "1080p FHD" : h >= 700 ? "720p HD" : h + "p";
+    }
+
+    /** Heights a server offers: its master playlist, plus what the player itself sees for the current one. */
+    private List<Integer> heights(int s) {
+        List<Integer> hs = new ArrayList<>();
+        List<Extractor.Variant> vs = variants.get(s);
+        if (vs != null) for (Extractor.Variant v : vs) if (!hs.contains(v.h)) hs.add(v.h);
+        if (s == idx && player != null) {
+            for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+                if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
+                for (int i = 0; i < g.length; i++) {
+                    int h = g.getTrackFormat(i).height;
+                    if (h > 0 && !hs.contains(h)) hs.add(h);
+                }
+            }
+            if (hs.isEmpty()) { int h = player.getVideoSize().height; if (h > 0) hs.add(h); }
+        }
+        Collections.sort(hs, (x, y) -> y - x);
+        return hs;
+    }
+
+    private void applyPin() {
+        if (player == null) return;
+        androidx.media3.common.TrackSelectionParameters.Builder pb = player.getTrackSelectionParameters().buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_VIDEO);
+        if (pinH > 0) pb.setMaxVideoSize(Integer.MAX_VALUE, pinH).setMinVideoSize(0, pinH);
+        else pb.clearVideoSizeConstraints().setMinVideoSize(0, 0);
+        player.setTrackSelectionParameters(pb.build());
+    }
+
     private void qualityDialog() {
         if (player == null) { Toast.makeText(this, "انتظر بدء التشغيل", Toast.LENGTH_SHORT).show(); return; }
+        if (started) probeOthers();
         final List<String> names = new ArrayList<>();
-        final List<Tracks.Group> groups = new ArrayList<>();
-        final List<Integer> indexes = new ArrayList<>();
-        names.add("تلقائي (حسب سرعة الإنترنت)");
-        groups.add(null); indexes.add(-1);
-        boolean overridden = !player.getTrackSelectionParameters().overrides.isEmpty();
-        int checked = overridden ? -1 : 0;
-        for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
-            if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
-            for (int i = 0; i < g.length; i++) {
-                if (!g.isTrackSupported(i)) continue;
-                Format f = g.getTrackFormat(i);
-                String n = (f.height > 0 ? f.height + "p" : "جودة " + (i + 1));
-                if (f.bitrate > 0) n += String.format(Locale.US, "  (%.1f Mbps)", f.bitrate / 1_000_000f);
-                if (overridden && g.isTrackSelected(i)) checked = names.size();
-                names.add(n); groups.add(g); indexes.add(i);
+        final List<int[]> acts = new ArrayList<>();
+        names.add("تلقائي (حسب سرعة الإنترنت)"); acts.add(new int[]{-1, 0});
+        int checked = pinH == 0 ? 0 : -1;
+        List<Integer> order = new ArrayList<>();
+        order.add(idx);
+        for (int i = 0; i < servers.length(); i++) if (i != idx) order.add(i);
+        for (int s : order) {
+            for (int h : heights(s)) {
+                if (s == idx && h == pinH) checked = names.size();
+                names.add((s == idx ? "▶ " : "") + qLabel(h) + "  —  " + serverName(s));
+                acts.add(new int[]{s, h});
             }
         }
-        if (names.size() <= 2) {
-            Toast.makeText(this, "هذا السيرفر يوفر جودة واحدة فقط: " + qualityTv.getText(), Toast.LENGTH_LONG).show();
-            return;
-        }
-        new AlertDialog.Builder(this).setTitle("اختر الجودة")
+        int pending = 0;
+        for (int i = 0; i < servers.length(); i++) if (probing.contains(i)) pending++;
+        String t = "اختر الجودة" + (pending > 0 ? "  (جاري فحص " + pending + " سيرفر...)" : "");
+        new AlertDialog.Builder(this).setTitle(t)
                 .setSingleChoiceItems(names.toArray(new String[0]), checked, (d, w) -> {
-                    androidx.media3.common.TrackSelectionParameters.Builder pb = player.getTrackSelectionParameters().buildUpon()
-                            .clearOverridesOfType(C.TRACK_TYPE_VIDEO);
-                    if (w > 0) pb.setOverrideForType(new TrackSelectionOverride(groups.get(w).getMediaTrackGroup(), indexes.get(w)));
-                    player.setTrackSelectionParameters(pb.build());
                     d.dismiss();
+                    int[] a = acts.get(w);
+                    if (a[0] < 0) { pinH = 0; applyPin(); return; }
+                    pinH = a[1];
+                    if (a[0] == idx) { applyPin(); return; }
+                    if (player != null && started) resumeAt = player.getCurrentPosition();
+                    autoChain = false;
+                    startServer(a[0]);
                 }).show();
     }
 
@@ -312,6 +393,7 @@ public class PlayerActivity extends AppCompatActivity {
             d.dismiss();
             if (player != null && started) resumeAt = player.getCurrentPosition();
             autoChain = false;
+            pinH = 0;
             startServer(w);
         }).show();
     }
@@ -452,6 +534,7 @@ public class PlayerActivity extends AppCompatActivity {
                     servers = s; title = newTitle; titleTv.setText(newTitle);
                     try { ctx.put("cur", id); } catch (Exception ignored) {}
                     autoChain = true; resumeAt = 0;
+                    gen++; resolved.clear(); variants.clear(); probing.clear();
                     startServer(0);
                 });
             } catch (Exception e) { runOnUiThread(() -> status("تعذر جلب سيرفرات الحلقة: " + e.getMessage())); }
