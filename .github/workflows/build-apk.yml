@@ -21,8 +21,12 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build debug APK
+      - name: Build signed APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
+          echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > $RUNNER_TEMP/app.p12
+          export KEYSTORE_PATH=$RUNNER_TEMP/app.p12
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
 
@@ -38,8 +42,8 @@ jobs:
       - name: Publish to Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: AlameereDrama (آخر نسخة)
-          body: نسخة مبنية تلقائياً من آخر تعديل على main.
+          tag_name: v${{ github.run_number }}
+          name: AlameereDrama v${{ github.run_number }}
+          body: ${{ github.event.head_commit.message }}
           files: AlameereDrama.apk
           make_latest: true

@@ -37,8 +37,10 @@ public class MainActivity extends AppCompatActivity {
     private boolean busy=false;
     private final ArrayList<JSONObject> currentEpisodes=new ArrayList<>();
     private final ArrayList<JSONObject> currentServers=new ArrayList<>();
+    private Updater updater;
 
-    @Override public void onCreate(Bundle b){super.onCreate(b); getWindow().setStatusBarColor(Color.rgb(9,11,16)); getWindow().setNavigationBarColor(Color.rgb(9,11,16)); buildUi(); loadKirmizi("");}
+    @Override public void onCreate(Bundle b){super.onCreate(b); getWindow().setStatusBarColor(Color.rgb(9,11,16)); getWindow().setNavigationBarColor(Color.rgb(9,11,16)); buildUi(); loadKirmizi(""); updater=new Updater(this); updater.check(false);}
+    @Override protected void onResume(){super.onResume();if(updater!=null)updater.resume();}
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     private TextView text(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.CENTER_VERTICAL);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);t.setTextDirection(View.TEXT_DIRECTION_RTL);return t;}
     private GradientDrawable shape(int color,int stroke){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(16));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
@@ -46,7 +48,7 @@ public class MainActivity extends AppCompatActivity {
     private void buildUi(){
         root=new LinearLayout(this);root.setOrientation(1);root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);root.setBackgroundColor(Color.rgb(9,11,16));setContentView(root);
         LinearLayout header=new LinearLayout(this);header.setPadding(dp(18),dp(16),dp(18),dp(10));header.setGravity(Gravity.CENTER_VERTICAL);header.setOrientation(1);root.addView(header);
-        TextView brand=text("الأميري  |  DRAMA",23,Color.WHITE,true);header.addView(brand);TextView sub=text("مكتبة المشاهدة والترفيه",12,Color.rgb(230,184,92),true);header.addView(sub);
+        TextView brand=text("الأميري  |  DRAMA",23,Color.WHITE,true);header.addView(brand);TextView sub=text("مكتبة المشاهدة والترفيه",12,Color.rgb(230,184,92),true);header.addView(sub);Button upd=button("⟳ تحديث التطبيق",false);LinearLayout.LayoutParams ul=new LinearLayout.LayoutParams(-2,dp(38));ul.topMargin=dp(8);header.addView(upd,ul);upd.setOnClickListener(v->updater.check(true));
         tabs=new LinearLayout(this);tabs.setPadding(dp(14),dp(8),dp(14),dp(8));tabs.setOrientation(0);root.addView(tabs);
         Button kr=button("قرمزي التركي",true), movies=button("الأميري Movies",false), latest=button("آخر الحلقات",false);
         tabs.addView(kr,new LinearLayout.LayoutParams(0,dp(46),1));tabs.addView(movies,new LinearLayout.LayoutParams(0,dp(46),1));tabs.addView(latest,new LinearLayout.LayoutParams(0,dp(46),1));
