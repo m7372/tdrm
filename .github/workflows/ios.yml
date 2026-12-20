@@ -1,0 +1,58 @@
+name: Build iOS
+
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project AlameereDrama.xcodeproj -scheme AlameereDrama -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION=1.${{ github.run_number }} CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            build > build.log 2>&1 || { grep -E "error:" build.log | sort -u | head -80; tail -40 build.log; exit 1; }
+          grep -cE "warning:" build.log || true
+
+      - name: Package IPA
+        working-directory: ios
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/AlameereDrama.app Payload/
+          zip -qry AlameereDrama.ipa Payload
+          ls -la AlameereDrama.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlameereDrama-ipa
+          path: ios/AlameereDrama.ipa
+
+      - name: Publish iOS release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-v${{ github.run_number }}
+          name: AlameereDrama iOS v1.${{ github.run_number }}
+          body: "نسخة آيفون (غير موقّعة) — ثبّتها عبر Sideloadly أو AltStore أو TrollStore."
+          files: ios/AlameereDrama.ipa
+          prerelease: true
+          make_latest: false
