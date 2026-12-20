@@ -46,7 +46,7 @@ public class PosterAdapter extends RecyclerView.Adapter<PosterAdapter.VH> {
         PosterFrame card = new PosterFrame(c);
         card.setBackground(Ui.round(Ui.SURFACE2, r, 0, 0));
         card.setClipToOutline(true);
-        card.setForeground(Ui.ripple(r));
+        Ui.fg(card, Ui.ripple(r));
         card.setElevation(Ui.dp(c, 3));
         RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(fixedWidthDp > 0 ? Ui.dp(c, fixedWidthDp) : -1, -2);
         int m = Ui.dp(c, 5); lp.setMargins(m, m, m, m);
@@ -66,7 +66,7 @@ public class PosterAdapter extends RecyclerView.Adapter<PosterAdapter.VH> {
         h.title.setShadowLayer(6, 0, 1, 0xFF000000);
         card.addView(h.title, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
-        h.badge = Ui.text(c, "", 10, Ui.INK, true);
+        h.badge = Ui.text(c, "", 10, Ui.DARK, true);
         h.badge.setPadding(Ui.dp(c, 7), Ui.dp(c, 2), Ui.dp(c, 7), Ui.dp(c, 2));
         h.badge.setBackground(Ui.round(Ui.GOLD, Ui.dp(c, 8), 0, 0));
         FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
@@ -86,7 +86,7 @@ public class PosterAdapter extends RecyclerView.Adapter<PosterAdapter.VH> {
         h.badge.setText(it.badge); h.badge.setVisibility(it.badge == null || it.badge.isEmpty() ? View.GONE : View.VISIBLE);
         h.ribbon.setText(it.ribbon); h.ribbon.setVisibility(it.ribbon == null || it.ribbon.isEmpty() ? View.GONE : View.VISIBLE);
         Ui.image(h.img, it.image);
-        h.itemView.setOnClickListener(v -> click.on(it));
+        Ui.click(h.itemView, v -> click.on(it));
     }
 
     @Override public int getItemCount() { return items.size(); }

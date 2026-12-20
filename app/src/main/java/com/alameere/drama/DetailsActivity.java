@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-public class DetailsActivity extends AppCompatActivity {
+public class DetailsActivity extends Base {
     private Item item;
     private JSONObject raw;
     private LinearLayout col, chips, episodes;
@@ -65,7 +65,7 @@ public class DetailsActivity extends AppCompatActivity {
         TextView back = Ui.text(this, "→", 20, Ui.WHITE, true);
         back.setGravity(Gravity.CENTER);
         back.setBackground(Ui.round(0x99090B10, Ui.dp(this, 20), 0x44FFFFFF, Ui.dp(this, 1)));
-        back.setOnClickListener(v -> finish());
+        Ui.click(back, v -> finish());
         FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40), Gravity.TOP | Gravity.START);
         bl.setMargins(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), 0);
         top.addView(back, bl);
@@ -75,10 +75,10 @@ public class DetailsActivity extends AppCompatActivity {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(Ui.dp(this, 18), Ui.dp(this, 8), Ui.dp(this, 18), 0);
         col.addView(body);
-        titleTv = Ui.text(this, Item.clean(item.title), 22, Ui.WHITE, true);
+        titleTv = Ui.text(this, Item.clean(item.title), 22, Ui.TEXT, true);
         titleTv.setGravity(Gravity.CENTER);
         body.addView(titleTv, new LinearLayout.LayoutParams(-1, -2));
-        metaTv = Ui.text(this, "", 12, Ui.GOLD, true);
+        metaTv = Ui.text(this, "", 12, Ui.ACCENT, true);
         metaTv.setGravity(Gravity.CENTER); metaTv.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 12));
         body.addView(metaTv, new LinearLayout.LayoutParams(-1, -2));
         playBtn = Ui.pill(this, "▶  تشغيل", true);
@@ -96,12 +96,12 @@ public class DetailsActivity extends AppCompatActivity {
         eh.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 8));
         View bar = new View(this); bar.setBackground(Ui.round(Ui.CRIMSON, Ui.dp(this, 2), 0, 0));
         eh.addView(bar, new LinearLayout.LayoutParams(Ui.dp(this, 4), Ui.dp(this, 20)));
-        epHead = Ui.text(this, "الحلقات", 17, Ui.WHITE, true);
+        epHead = Ui.text(this, "الحلقات", 17, Ui.TEXT, true);
         epHead.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
         eh.addView(epHead, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView ref = Ui.text(this, "↻ تحديث", 12, Ui.GOLD, true);
+        TextView ref = Ui.text(this, "↻ تحديث", 12, Ui.ACCENT, true);
         ref.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), 0, Ui.dp(this, 6));
-        ref.setOnClickListener(v -> load(true));
+        Ui.click(ref, v -> load(true));
         eh.addView(ref);
         body.addView(eh);
         HorizontalScrollView hs = new HorizontalScrollView(this); hs.setHorizontalScrollBarEnabled(false);
@@ -155,7 +155,7 @@ public class DetailsActivity extends AppCompatActivity {
                         String[] last = list.get(list.size() - 1);
                         playBtn.setText("▶  شاهد آخر حلقة (" + last[1] + ")");
                         playBtn.setVisibility(View.VISIBLE);
-                        playBtn.setOnClickListener(v -> Nav.playKr(this, last[0], Item.clean(item.title) + " • الحلقة " + last[1], krCtx(list)));
+                        Ui.click(playBtn, v -> Nav.playKr(this, last[0], Item.clean(item.title) + " • الحلقة " + last[1], krCtx(list)));
                     }
                     renderEpisodes(list, (id, n) -> Nav.playKr(this, id, Item.clean(item.title) + " • الحلقة " + n, krCtx(list)));
                 });
@@ -177,7 +177,7 @@ public class DetailsActivity extends AppCompatActivity {
         metaTv.setText(android.text.TextUtils.join(" • ", m));
         playBtn.setVisibility(View.VISIBLE);
         playBtn.setText(meta != null && !meta.optString("number").isEmpty() ? "▶  تشغيل الحلقة " + meta.optString("number") : "▶  تشغيل");
-        playBtn.setOnClickListener(v -> Nav.playMov(this, item.id, Item.clean(item.title), movCtx));
+        Ui.click(playBtn, v -> Nav.playMov(this, item.id, Item.clean(item.title), movCtx));
 
         String seriesSlug = raw.optString("series_slug", raw.optString("serienameslug"));
         String seasonSlug = raw.optString("season_slug");
@@ -212,7 +212,7 @@ public class DetailsActivity extends AppCompatActivity {
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
                     lp.setMarginEnd(Ui.dp(this, 8)); lp.bottomMargin = Ui.dp(this, 10);
                     final int idx = i;
-                    c.setOnClickListener(v -> selectSeason(seasons, idx, false));
+                    Ui.click(c, v -> selectSeason(seasons, idx, false));
                     chips.addView(c, lp); chipViews.add(c);
                 }
                 if (seasons.isEmpty()) { spin.setVisibility(View.GONE); return; }
@@ -272,14 +272,14 @@ public class DetailsActivity extends AppCompatActivity {
             if (i % per == 0) { row = new LinearLayout(this); episodes.addView(row); }
             String[] e = list.get(i);
             boolean newest = i == list.size() - 1;
-            TextView t = Ui.text(this, "الحلقة\n" + e[1], 13, Ui.WHITE, true);
+            TextView t = Ui.text(this, "الحلقة\n" + e[1], 13, Ui.TEXT, true);
             t.setGravity(Gravity.CENTER);
-            t.setBackground(newest ? Ui.round(0xFF2A1A20, Ui.dp(this, 14), Ui.GOLD, Ui.dp(this, 1))
+            t.setBackground(newest ? Ui.round(Ui.NEW_BG, Ui.dp(this, 14), Ui.GOLD, Ui.dp(this, 1))
                     : Ui.round(Ui.SURFACE2, Ui.dp(this, 14), Ui.LINE, Ui.dp(this, 1)));
-            t.setForeground(Ui.ripple(Ui.dp(this, 14)));
+            Ui.fg(t, Ui.ripple(Ui.dp(this, 14)));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 62), 1);
             lp.setMargins(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
-            t.setOnClickListener(v -> click.on(e[0], e[1]));
+            Ui.click(t, v -> click.on(e[0], e[1]));
             row.addView(t, lp);
         }
         int rest = list.size() % per;
@@ -296,7 +296,7 @@ public class DetailsActivity extends AppCompatActivity {
             episodes.removeAllViews();
             TextView t = Ui.text(this, "تعذر التحميل: " + e.getMessage() + "\nاضغط لإعادة المحاولة", 13, Ui.MUTED, false);
             t.setGravity(Gravity.CENTER); t.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 20));
-            t.setOnClickListener(v -> load(false));
+            Ui.click(t, v -> load(false));
             episodes.addView(t);
         });
     }

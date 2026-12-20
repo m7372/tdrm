@@ -20,7 +20,7 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 /** Fallback for servers whose direct link can't be extracted: plays the embed page full screen. */
-public class WebPlayerActivity extends AppCompatActivity {
+public class WebPlayerActivity extends Base {
     private WebView web;
     private FrameLayout root;
     private View custom;

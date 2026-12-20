@@ -25,7 +25,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends Base {
     private FrameLayout content;
     private final List<TextView> tabs = new ArrayList<>();
     private Updater updater;
@@ -56,15 +56,22 @@ public class MainActivity extends AppCompatActivity {
         header.addView(logo, new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)));
         LinearLayout brand = new LinearLayout(this); brand.setOrientation(LinearLayout.VERTICAL);
         brand.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
-        TextView name = Ui.text(this, "الأميري دراما", 20, Ui.WHITE, true);
-        TextView sub = Ui.text(this, "مسلسلات وأفلام بجودة عالية", 11, Ui.GOLD, false);
+        TextView name = Ui.text(this, "الأميري دراما", 18, Ui.TEXT, true);
+        name.setSingleLine(true);
+        TextView sub = Ui.text(this, "مسلسلات وأفلام بجودة عالية", 11, Ui.ACCENT, false);
         brand.addView(name); brand.addView(sub);
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
         TextView fresh = iconBtn("↻");
-        fresh.setOnClickListener(v -> refreshNew());
+        Ui.click(fresh, v -> refreshNew());
         header.addView(fresh);
+        TextView th = iconBtn("◐");
+        Ui.click(th, v -> themeDialog());
+        header.addView(th);
+        TextView mode = iconBtn(Ui.tv(this) ? "📺" : "📱");
+        Ui.click(mode, v -> modeDialog());
+        header.addView(mode);
         TextView upd = iconBtn("⬇");
-        upd.setOnClickListener(v -> updater.check(true));
+        Ui.click(upd, v -> updater.check(true));
         header.addView(upd);
 
         // search
@@ -82,7 +89,7 @@ public class MainActivity extends AppCompatActivity {
         box.addView(ic);
         EditText search = new EditText(this);
         search.setSingleLine(true); search.setBackground(null);
-        search.setTextColor(Ui.WHITE); search.setHintTextColor(0xFF7B8394);
+        search.setTextColor(Ui.TEXT); search.setHintTextColor(Ui.HINT);
         search.setHint("ابحث عن مسلسل أو فيلم..."); search.setTextSize(14);
         search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         box.addView(search, new LinearLayout.LayoutParams(0, -1, 1));
@@ -93,7 +100,7 @@ public class MainActivity extends AppCompatActivity {
             if (q.isEmpty()) return;
             Nav.list(this, "نتائج: " + q, Data.K_SEARCH, q);
         };
-        go.setOnClickListener(v -> doSearch.run());
+        Ui.click(go, v -> doSearch.run());
         search.setOnEditorActionListener((v, id, e) -> { if (id == EditorInfo.IME_ACTION_SEARCH || (e != null && e.getKeyCode() == KeyEvent.KEYCODE_ENTER)) { doSearch.run(); return true; } return false; });
 
         // tabs
@@ -108,23 +115,44 @@ public class MainActivity extends AppCompatActivity {
             TextView t = Ui.pill(this, names[i], i == 0);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.setMarginEnd(Ui.dp(this, 8));
             final int idx = i;
-            t.setOnClickListener(v -> selectTab(idx));
+            Ui.click(t, v -> selectTab(idx));
             tabRow.addView(t, lp); tabs.add(t);
         }
 
         content = new FrameLayout(this);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         selectTab(0);
+        if (Ui.tv(this)) tabs.get(0).post(() -> tabs.get(0).requestFocus());
 
         updater = new Updater(this);
         updater.check(false);
     }
 
+    private void themeDialog() {
+        String cur = Ui.theme(this); int checked = 0;
+        for (int i = 0; i < Ui.THEMES.length; i++) if (Ui.THEMES[i].equals(cur)) checked = i;
+        new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("المظهر")
+                .setSingleChoiceItems(Ui.THEME_NAMES, checked, (d, w) -> {
+                    d.dismiss();
+                    if (!Ui.THEMES[w].equals(cur)) { Ui.setTheme(this, Ui.THEMES[w]); recreate(); }
+                }).show();
+    }
+
+    private void modeDialog() {
+        boolean tv = Ui.tv(this);
+        String[] n = {"📱  وضع الجوال", "📺  وضع التلفزيون والرسيفر"};
+        new androidx.appcompat.app.AlertDialog.Builder(this).setTitle("طريقة العرض")
+                .setSingleChoiceItems(n, tv ? 1 : 0, (d, w) -> {
+                    d.dismiss();
+                    if ((w == 1) != tv) { Ui.setTv(this, w == 1); recreate(); }
+                }).show();
+    }
+
     private TextView iconBtn(String s) {
-        TextView b = Ui.text(this, s, 18, Ui.WHITE, true);
+        TextView b = Ui.text(this, s, 18, Ui.TEXT, true);
         b.setGravity(Gravity.CENTER);
         b.setBackground(Ui.round(Ui.SURFACE2, Ui.dp(this, 21), Ui.LINE, Ui.dp(this, 1)));
-        b.setForeground(Ui.ripple(Ui.dp(this, 21)));
+        Ui.fg(b, Ui.ripple(Ui.dp(this, 21)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42));
         lp.setMarginStart(Ui.dp(this, 8));
         b.setLayoutParams(lp);
@@ -176,12 +204,12 @@ public class MainActivity extends AppCompatActivity {
 
     private FrameLayout buildHero() {
         FrameLayout f = new FrameLayout(this);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Ui.dp(this, 230));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Ui.dp(this, Ui.tv(this) ? 250 : 230));
         lp.setMargins(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 10));
         f.setLayoutParams(lp);
         f.setBackground(Ui.round(Ui.SURFACE2, Ui.dp(this, 20), 0, 0));
         f.setClipToOutline(true);
-        f.setForeground(Ui.ripple(Ui.dp(this, 20)));
+        Ui.fg(f, Ui.ripple(Ui.dp(this, 20)));
         heroImg = new ImageView(this); heroImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
         f.addView(heroImg, new FrameLayout.LayoutParams(-1, -1));
         View shade = new View(this);
@@ -189,7 +217,7 @@ public class MainActivity extends AppCompatActivity {
         f.addView(shade, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout info = new LinearLayout(this); info.setOrientation(LinearLayout.VERTICAL);
         info.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), Ui.dp(this, 14));
-        heroBadge = Ui.text(this, "جديد", 11, Ui.INK, true);
+        heroBadge = Ui.text(this, "جديد", 11, Ui.DARK, true);
         heroBadge.setPadding(Ui.dp(this, 8), Ui.dp(this, 2), Ui.dp(this, 8), Ui.dp(this, 2));
         heroBadge.setBackground(Ui.round(Ui.GOLD, Ui.dp(this, 8), 0, 0));
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-2, -2); info.addView(heroBadge, bl);
@@ -205,7 +233,7 @@ public class MainActivity extends AppCompatActivity {
         info.addView(bottom);
         f.addView(info, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         View.OnClickListener open = v -> { if (!heroItems.isEmpty()) Nav.open(this, heroItems.get(heroIdx)); };
-        f.setOnClickListener(open); watch.setOnClickListener(open);
+        Ui.click(f, open); Ui.click(watch, open);
         return f;
     }
 
@@ -246,22 +274,22 @@ public class MainActivity extends AppCompatActivity {
         head.addView(bar, new LinearLayout.LayoutParams(Ui.dp(this, 4), Ui.dp(this, 20)));
         LinearLayout tt = new LinearLayout(this); tt.setOrientation(LinearLayout.VERTICAL);
         tt.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
-        tt.addView(Ui.text(this, title, 17, Ui.WHITE, true));
+        tt.addView(Ui.text(this, title, 17, Ui.TEXT, true));
         tt.addView(Ui.text(this, source, 10, Ui.MUTED, false));
         head.addView(tt, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView all = Ui.text(this, "عرض الكل ‹", 12, Ui.GOLD, true);
+        TextView all = Ui.text(this, "عرض الكل ‹", 12, Ui.ACCENT, true);
         all.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
-        all.setOnClickListener(v -> Nav.list(this, title, kind, arg));
+        Ui.click(all, v -> Nav.list(this, title, kind, arg));
         head.addView(all);
         col.addView(head);
 
         FrameLayout holder = new FrameLayout(this);
-        col.addView(holder, new LinearLayout.LayoutParams(-1, Ui.dp(this, 196)));
+        col.addView(holder, new LinearLayout.LayoutParams(-1, Ui.dp(this, Ui.tv(this) ? 240 : 196)));
         RecyclerView rv = new RecyclerView(this);
         rv.setLayoutManager(new LinearLayoutManager(this, RecyclerView.HORIZONTAL, false));
         rv.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
         rv.setClipToPadding(false);
-        PosterAdapter ad = new PosterAdapter(118, it -> Nav.open(this, it));
+        PosterAdapter ad = new PosterAdapter(Ui.tv(this) ? 142 : 118, it -> Nav.open(this, it));
         rv.setAdapter(ad);
         holder.addView(rv, new FrameLayout.LayoutParams(-1, -1));
         ProgressBar spin = new ProgressBar(this);
@@ -294,7 +322,7 @@ public class MainActivity extends AppCompatActivity {
                 }
             });
         }};
-        err.setOnClickListener(v -> load.run());
+        Ui.click(err, v -> load.run());
         homeRefreshers.add(() -> { forceNext[0] = true; load.run(); });
         load.run();
     }
@@ -322,15 +350,15 @@ public class MainActivity extends AppCompatActivity {
                 for (int i = 0; i < names.size(); i++) {
                     if (i % 2 == 0) { row = new LinearLayout(this); col.addView(row); }
                     String n = names.get(i);
-                    TextView t = Ui.text(this, (n.startsWith("افلام") ? "🎬  " : "📺  ") + n, 14, Ui.WHITE, true);
+                    TextView t = Ui.text(this, (n.startsWith("افلام") ? "🎬  " : "📺  ") + n, 14, Ui.TEXT, true);
                     t.setGravity(Gravity.CENTER_VERTICAL);
                     t.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
-                    t.setBackground(Ui.grad(Ui.SURFACE2, 0xFF241A26, GradientDrawable.Orientation.RIGHT_LEFT));
+                    t.setBackground(Ui.grad(Ui.SURFACE2, Ui.CAT_END, GradientDrawable.Orientation.RIGHT_LEFT));
                     ((GradientDrawable) t.getBackground()).setCornerRadius(Ui.dp(this, 16));
-                    t.setForeground(Ui.ripple(Ui.dp(this, 16)));
+                    Ui.fg(t, Ui.ripple(Ui.dp(this, 16)));
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 64), 1);
                     lp.setMargins(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
-                    t.setOnClickListener(v -> Nav.list(this, n, Data.K_MOV_CAT, n));
+                    Ui.click(t, v -> Nav.list(this, n, Data.K_MOV_CAT, n));
                     row.addView(t, lp);
                 }
                 if (names.size() % 2 == 1 && row != null) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));

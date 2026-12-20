@@ -47,7 +47,7 @@ public class GridPane {
         msg = Ui.text(a, "", 14, Ui.MUTED, false);
         msg.setGravity(Gravity.CENTER); msg.setPadding(Ui.dp(a, 30), 0, Ui.dp(a, 30), 0);
         msg.setVisibility(View.GONE);
-        msg.setOnClickListener(v -> reload(false));
+        Ui.click(msg, v -> reload(false));
         view.addView(msg, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
     }
 

@@ -130,7 +130,8 @@ public class Updater {
                 .show();
             return;
         }
-        Uri uri = FileProvider.getUriForFile(a, a.getPackageName() + ".updates", apk);
+        // Android 5/6 installers cannot read content:// links; give them the file directly.
+        Uri uri = Build.VERSION.SDK_INT >= 24 ? FileProvider.getUriForFile(a, a.getPackageName() + ".updates", apk) : Uri.fromFile(apk);
         Intent i = new Intent(Intent.ACTION_VIEW);
         i.setDataAndType(uri, "application/vnd.android.package-archive");
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
