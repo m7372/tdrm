@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 6/7.0 lack newer root certificates (Let's Encrypt ISRG, GlobalSign R6), so they are bundled here. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/isrg_root_x1" />
+            <certificates src="@raw/isrg_root_x2" />
+            <certificates src="@raw/globalsign_root_r6" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
