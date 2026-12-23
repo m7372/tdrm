@@ -54,17 +54,70 @@ public final class Nav {
         return out;
     }
 
+    private static void addMovServer(JSONArray out, String name, String url, String ua, String referer) throws Exception {
+        if (url == null) return;
+        url = url.trim();
+        if (url.startsWith("//")) url = "https:" + url;
+        if (url.isEmpty()) return;
+        for (int i = 0; i < out.length(); i++) if (url.equals(out.optJSONObject(i).optString("url"))) return;
+        if (name == null || name.trim().isEmpty()) {
+            int h = Extractor.heightOf(url);
+            name = h > 0 ? h + "p" : "مصدر " + (out.length() + 1);
+        }
+        JSONObject s = new JSONObject().put("name", name.trim()).put("url", url);
+        if (ua != null && !ua.isEmpty()) s.put("ua", ua);
+        if (referer != null && !referer.isEmpty()) s.put("referer", referer);
+        out.put(s);
+    }
+
+    private static void collectMovServers(JSONArray out, Object value, String fallbackUa) throws Exception {
+        if (value == null || value == JSONObject.NULL) return;
+        if (value instanceof String) {
+            String s = ((String) value).trim();
+            if (s.isEmpty()) return;
+            if (s.startsWith("[") || s.startsWith("{")) {
+                try { collectMovServers(out, Api.json(s), fallbackUa); return; } catch (Exception ignored) {}
+            }
+            for (String part : s.split("[\\s,]+")) if (part.startsWith("http")) addMovServer(out, "", part, fallbackUa, null);
+            return;
+        }
+        if (value instanceof JSONArray) {
+            JSONArray a = (JSONArray) value;
+            for (int i = 0; i < a.length(); i++) collectMovServers(out, a.opt(i), fallbackUa);
+            return;
+        }
+        if (value instanceof JSONObject) {
+            JSONObject x = (JSONObject) value;
+            String url = x.optString("url", x.optString("link", x.optString("embed_url",
+                    x.optString("src", x.optString("file")))));
+            if (!url.isEmpty()) {
+                String name = x.optString("quality", x.optString("name",
+                        x.optString("label", x.optString("title"))));
+                String ua = x.optString("user_agent", x.optString("ua", fallbackUa));
+                addMovServer(out, name, url, ua, x.optString("referer", x.optString("referrer")));
+                return;
+            }
+            JSONArray names = x.names();
+            if (names != null) for (int i = 0; i < names.length(); i++) {
+                String k = names.optString(i);
+                Object v = x.opt(k);
+                if (v instanceof String && ((String) v).startsWith("http")) addMovServer(out, k, (String) v, fallbackUa, null);
+                else collectMovServers(out, v, fallbackUa);
+            }
+        }
+    }
+
     /** Movies-source stream: signed and short-lived, so never cached. */
     public static JSONArray movServers(String realId) throws Exception {
         JSONObject j = Api.obj(Api.fetch(Api.MOV + "?action=stream&realid=" + Api.enc(realId), null));
         JSONArray out = new JSONArray();
-        String url = j.optString("url");
-        if (!url.isEmpty()) out.put(new JSONObject().put("name", "الأميري HD").put("url", url).put("ua", j.optString("user_agent")));
-        JSONArray extra = j.optJSONArray("download_links_list");
-        if (extra != null) for (int i = 0; i < extra.length(); i++) {
-            JSONObject x = extra.optJSONObject(i); if (x == null) continue;
-            String u = x.optString("url", x.optString("link"));
-            if (!u.isEmpty() && !u.equals(url)) out.put(new JSONObject().put("name", x.optString("quality", x.optString("name", "مصدر " + (i + 2)))).put("url", u));
+        String ua = j.optString("user_agent");
+        addMovServer(out, "الأميري", j.optString("url"), ua, j.optString("referer"));
+        // The API has used several names/shapes for the extra qualities and
+        // servers over time; collect all of them instead of assuming one key.
+        for (String key : new String[]{"download_links_list", "download_links", "servers",
+                "sources", "qualities", "links"}) {
+            collectMovServers(out, j.opt(key), ua);
         }
         return out;
     }

@@ -87,6 +87,7 @@ public class PlayerActivity extends Base {
     private final Map<Integer, List<Extractor.Variant>> variants = new HashMap<>();
     private final Set<Integer> probing = new HashSet<>();
     private int pinH = 0, gen = 0;
+    private String selectedVariantUrl = "";
     private TextView flashTv, nextBtn;
     private boolean resumeChecked = false;
     private float startBright, startVol;
@@ -335,16 +336,19 @@ public class PlayerActivity extends Base {
         if (i >= servers.length()) { allFailed(); return; }
         idx = i;
         started = false;
+        selectedVariantUrl = "";
         Extractor.Resolved cached = resolved.get(i);
         if (cached != null) { play(cached); return; }
         JSONObject s = servers.optJSONObject(i);
         status("جاري تجهيز " + serverName(i) + " (" + (i + 1) + "/" + servers.length() + ")...");
-        final String url = s.optString("url"), ua = s.optString("ua");
+        final String url = s.optString("url"), ua = s.optString("ua"), referer = s.optString("referer");
         final int g = gen;
         probing.add(i);
         Api.IO.execute(() -> {
             Extractor.Resolved r = null;
             try { r = Extractor.resolve(url, ua); } catch (Exception ignored) {}
+            if (r != null && !referer.isEmpty() && (r.referer == null || r.referer.isEmpty()))
+                r = new Extractor.Resolved(r.url, r.ua, referer);
             final Extractor.Resolved fr = r;
             final List<Extractor.Variant> vs = fr == null ? null : Extractor.variants(fr);
             runOnUiThread(() -> {
@@ -370,12 +374,14 @@ public class PlayerActivity extends Base {
             final int i = k;
             if (resolved.containsKey(i) || probing.contains(i) || variants.containsKey(i)) continue;
             JSONObject s = servers.optJSONObject(i);
-            final String url = s.optString("url"), ua = s.optString("ua");
+            final String url = s.optString("url"), ua = s.optString("ua"), referer = s.optString("referer");
             if (webOnly(url)) continue;
             probing.add(i);
             Api.IO.execute(() -> {
                 Extractor.Resolved r = null;
                 try { r = Extractor.resolve(url, ua); } catch (Exception ignored) {}
+                if (r != null && !referer.isEmpty() && (r.referer == null || r.referer.isEmpty()))
+                    r = new Extractor.Resolved(r.url, r.ua, referer);
                 final Extractor.Resolved fr = r;
                 final List<Extractor.Variant> vs = fr == null ? new ArrayList<>() : Extractor.variants(fr);
                 runOnUiThread(() -> {
@@ -472,7 +478,13 @@ public class PlayerActivity extends Base {
     private List<Integer> heights(int s) {
         List<Integer> hs = new ArrayList<>();
         List<Extractor.Variant> vs = variants.get(s);
-        if (vs != null) for (Extractor.Variant v : vs) if (!hs.contains(v.h)) hs.add(v.h);
+        if (vs != null) for (Extractor.Variant v : vs) if (v.h > 0 && !hs.contains(v.h)) hs.add(v.h);
+        JSONObject server = servers.optJSONObject(s);
+        if (server != null) {
+            int named = Extractor.heightOf(server.optString("name"));
+            if (named <= 0) named = Extractor.heightOf(server.optString("url"));
+            if (named > 0 && !hs.contains(named)) hs.add(named);
+        }
         if (s == idx && player != null) {
             for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
                 if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
@@ -491,9 +503,23 @@ public class PlayerActivity extends Base {
         if (player == null) return;
         androidx.media3.common.TrackSelectionParameters.Builder pb = player.getTrackSelectionParameters().buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_VIDEO);
-        if (pinH > 0) pb.setMaxVideoSize(Integer.MAX_VALUE, pinH).setMinVideoSize(0, pinH);
+        if (pinH > 0 && selectedVariantUrl.isEmpty()) pb.setMaxVideoSize(Integer.MAX_VALUE, pinH).setMinVideoSize(0, pinH);
         else pb.clearVideoSizeConstraints().setMinVideoSize(0, 0);
         player.setTrackSelectionParameters(pb.build());
+    }
+
+    private void startVariant(int server, Extractor.Variant v) {
+        if (player != null && started) resumeAt = player.getCurrentPosition();
+        autoChain = false;
+        pinH = v.h;
+        selectedVariantUrl = v.url;
+        idx = server;
+        started = false;
+        Extractor.Resolved base = resolved.get(server);
+        JSONObject s = servers.optJSONObject(server);
+        String ua = base != null ? base.ua : (s == null ? "" : s.optString("ua"));
+        String referer = base != null ? base.referer : (s == null ? "" : s.optString("referer"));
+        play(new Extractor.Resolved(v.url, ua, referer));
     }
 
     private void qualityDialog() {
@@ -501,35 +527,69 @@ public class PlayerActivity extends Base {
         if (started) probeOthers();
         final List<String> names = new ArrayList<>();
         final List<int[]> acts = new ArrayList<>();
-        names.add("تلقائي (حسب سرعة الإنترنت)"); acts.add(new int[]{-1, 0});
-        int checked = pinH == 0 ? 0 : -1;
+        final List<Extractor.Variant> chosenVariants = new ArrayList<>();
+        names.add("تلقائي (حسب سرعة الإنترنت)"); acts.add(new int[]{-1, 0}); chosenVariants.add(null);
+        int checked = pinH == 0 && selectedVariantUrl.isEmpty() ? 0 : -1;
         List<Integer> order = new ArrayList<>();
         order.add(idx);
         for (int i = 0; i < servers.length(); i++) if (i != idx) order.add(i);
         for (int s : order) {
-            for (int h : heights(s)) {
-                if (s == idx && h == pinH) checked = names.size();
-                names.add((s == idx ? "▶ " : "") + qLabel(h) + "  —  " + serverName(s));
-                acts.add(new int[]{s, h});
+            List<Extractor.Variant> vs = variants.get(s);
+            boolean listed = false;
+            if (vs != null) for (Extractor.Variant v : vs) {
+                String label = v.h > 0 ? qLabel(v.h)
+                        : (!v.name.isEmpty() ? v.name
+                        : (v.bw > 0 ? String.format(Locale.US, "%.1f Mbps", v.bw / 1_000_000f) : "جودة"));
+                if (v.h > 0 && v.bw > 0) label += String.format(Locale.US, " • %.1f Mbps", v.bw / 1_000_000f);
+                if (s == idx && v.url.equals(selectedVariantUrl)) checked = names.size();
+                names.add((s == idx ? "▶ " : "") + label + "  —  " + serverName(s));
+                acts.add(new int[]{s, v.h});
+                chosenVariants.add(v);
+                listed = true;
+            }
+            if (listed) continue;
+            List<Integer> hs = heights(s);
+            if (!hs.isEmpty()) {
+                for (int h : hs) {
+                    if (s == idx && h == pinH && selectedVariantUrl.isEmpty()) checked = names.size();
+                    names.add((s == idx ? "▶ " : "") + qLabel(h) + "  —  " + serverName(s));
+                    acts.add(new int[]{s, h});
+                    chosenVariants.add(null);
+                }
+            } else {
+                // Never hide another server just because its quality could not
+                // be probed yet; choosing it switches to that server.
+                names.add((s == idx ? "▶ " : "") + serverName(s));
+                acts.add(new int[]{s, 0});
+                chosenVariants.add(null);
             }
         }
         int pending = 0;
         for (int i = 0; i < servers.length(); i++) if (probing.contains(i)) pending++;
-        if (names.size() == 2 && pending == 0) {
+        if (names.size() == 2 && pending == 0 && servers.length() == 1) {
+            int h = acts.get(1)[1];
             new AlertDialog.Builder(this).setTitle("الجودة")
-                    .setMessage((servers.length() == 1 ? "هذا المصدر" : "سيرفرات هذه الحلقة") + " يوفر جودة واحدة فقط: " + qLabel(acts.get(1)[1])
-                            + "\nالمصدر نفسه لا يعطي جودات أخرى لهذه الحلقة، فلا يمكن اختيار غيرها.")
+                    .setMessage("هذا المصدر يوفر جودة واحدة فقط" + (h > 0 ? ": " + qLabel(h) : "") + ".")
                     .setPositiveButton("حسناً", null).show();
             return;
         }
-        String t = "اختر الجودة" + (pending > 0 ? "  (جاري فحص " + pending + " سيرفر...)" : "");
+        String t = "اختر الجودة والسيرفر" + (pending > 0 ? "  (جاري فحص " + pending + " سيرفر...)" : "");
         new AlertDialog.Builder(this).setTitle(t)
                 .setSingleChoiceItems(names.toArray(new String[0]), checked, (d, w) -> {
                     d.dismiss();
                     int[] a = acts.get(w);
-                    if (a[0] < 0) { pinH = 0; applyPin(); return; }
+                    if (a[0] < 0) {
+                        if (!selectedVariantUrl.isEmpty()) {
+                            pinH = 0;
+                            if (player != null && started) resumeAt = player.getCurrentPosition();
+                            startServer(idx);
+                        } else { pinH = 0; applyPin(); }
+                        return;
+                    }
+                    Extractor.Variant v = chosenVariants.get(w);
+                    if (v != null) { startVariant(a[0], v); return; }
                     pinH = a[1];
-                    if (a[0] == idx) { applyPin(); return; }
+                    if (a[0] == idx && selectedVariantUrl.isEmpty()) { applyPin(); return; }
                     if (player != null && started) resumeAt = player.getCurrentPosition();
                     autoChain = false;
                     startServer(a[0]);
