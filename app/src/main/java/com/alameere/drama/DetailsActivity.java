@@ -157,7 +157,7 @@ public class DetailsActivity extends Base {
                         playBtn.setVisibility(View.VISIBLE);
                         Ui.click(playBtn, v -> Nav.playKr(this, last[0], Item.clean(item.title) + " • الحلقة " + last[1], krCtx(list)));
                     }
-                    renderEpisodes(list, (id, n) -> Nav.playKr(this, id, Item.clean(item.title) + " • الحلقة " + n, krCtx(list)));
+                    renderEpisodes(list, (id, n, slug) -> Nav.playKr(this, id, Item.clean(item.title) + " • الحلقة " + n, krCtx(list)));
                 });
             } catch (Exception e) { fail(e); }
         });
@@ -177,7 +177,7 @@ public class DetailsActivity extends Base {
         metaTv.setText(android.text.TextUtils.join(" • ", m));
         playBtn.setVisibility(View.VISIBLE);
         playBtn.setText(meta != null && !meta.optString("number").isEmpty() ? "▶  تشغيل الحلقة " + meta.optString("number") : "▶  تشغيل");
-        Ui.click(playBtn, v -> Nav.playMov(this, item.id, Item.clean(item.title), movCtx));
+        Ui.click(playBtn, v -> Nav.playMov(this, item.id, raw.optString("wecima_slug"), Item.clean(item.title), movCtx));
 
         String seriesSlug = raw.optString("series_slug", raw.optString("serienameslug"));
         String seasonSlug = raw.optString("season_slug");
@@ -240,7 +240,8 @@ public class DetailsActivity extends Base {
             try {
                 JSONArray eps = Nav.movSeasonEpisodes(slug, force);
                 List<String[]> list = new ArrayList<>();
-                for (int i = 0; i < eps.length(); i++) list.add(new String[]{eps.getJSONObject(i).optString("id"), eps.getJSONObject(i).optString("n")});
+                for (int i = 0; i < eps.length(); i++) list.add(new String[]{eps.getJSONObject(i).optString("id"),
+                        eps.getJSONObject(i).optString("n"), eps.getJSONObject(i).optString("slug")});
                 JSONArray ss = new JSONArray();
                 for (String[] x : seasons) ss.put(new JSONObject().put("slug", x[0]).put("name", x[1]));
                 String series = Item.clean(titleTv.getText().toString());
@@ -250,13 +251,13 @@ public class DetailsActivity extends Base {
                     movCtx = ctx;
                     spin.setVisibility(View.GONE);
                     epHead.setText("الحلقات (" + list.size() + ")");
-                    renderEpisodes(list, (id, n) -> Nav.playMov(this, id, series + " • " + sName + " • الحلقة " + n, ctx));
+                    renderEpisodes(list, (id, n, epSlug) -> Nav.playMov(this, id, epSlug, series + " • " + sName + " • الحلقة " + n, ctx));
                 });
             } catch (Exception e) { fail(e); }
         });
     }
 
-    interface EpClick { void on(String id, String number); }
+    interface EpClick { void on(String id, String number, String slug); }
 
     private void renderEpisodes(List<String[]> list, EpClick click) {
         episodes.removeAllViews();
@@ -279,7 +280,7 @@ public class DetailsActivity extends Base {
             Ui.fg(t, Ui.ripple(Ui.dp(this, 14)));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 62), 1);
             lp.setMargins(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
-            Ui.click(t, v -> click.on(e[0], e[1]));
+            Ui.click(t, v -> click.on(e[0], e[1], e.length > 2 ? e[2] : ""));
             row.addView(t, lp);
         }
         int rest = list.size() % per;

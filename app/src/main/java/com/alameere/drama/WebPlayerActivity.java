@@ -77,7 +77,7 @@ public class WebPlayerActivity extends Base {
     }
 
     @Override public void onBackPressed() {
-        if (custom != null) { web.getWebChromeClient(); root.removeView(custom); custom = null; return; }
+        if (custom != null) { root.removeView(custom); custom = null; return; }
         super.onBackPressed();
     }
 

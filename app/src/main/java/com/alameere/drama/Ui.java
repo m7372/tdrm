@@ -167,7 +167,8 @@ public final class Ui {
 
     /** View.setForeground needs Android 6 for non-FrameLayout views. */
     public static void fg(View v, Drawable d) {
-        if (Build.VERSION.SDK_INT >= 23 || v instanceof FrameLayout) v.setForeground(d);
+        if (Build.VERSION.SDK_INT >= 23) v.setForeground(d);
+        else if (v instanceof FrameLayout) ((FrameLayout) v).setForeground(d);
     }
 
     public static ObjectKey weekKey() { return new ObjectKey(System.currentTimeMillis() / Api.WEEK); }

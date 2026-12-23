@@ -370,7 +370,7 @@ public class PlayerActivity extends Base {
     /** Once playback starts, look up the qualities of the other servers in the background. */
     private void probeOthers() {
         final int g = gen;
-        for (int k = 0; k < servers.length(); k++) {
+        for (int k = 0; k < Math.min(servers.length(), 12); k++) {
             final int i = k;
             if (resolved.containsKey(i) || probing.contains(i) || variants.containsKey(i)) continue;
             JSONObject s = servers.optJSONObject(i);
@@ -760,9 +760,16 @@ public class PlayerActivity extends Base {
         JSONArray seasons = ctx.optJSONArray("seasons");
         if (!kr && seasons != null && seasons.optJSONObject(ctx.optInt("season")) != null) seasonName = " • " + seasons.optJSONObject(ctx.optInt("season")).optString("name");
         final String newTitle = ctx.optString("series") + seasonName + " • الحلقة " + n;
+        String slug = "";
+        JSONArray eps = ctx.optJSONArray("eps");
+        if (eps != null) for (int i = 0; i < eps.length(); i++) {
+            JSONObject e = eps.optJSONObject(i);
+            if (e != null && id.equals(e.optString("id"))) { slug = e.optString("slug"); break; }
+        }
+        final String epSlug = slug;
         Api.IO.execute(() -> {
             try {
-                JSONArray s = kr ? Nav.krServers(id) : Nav.movServers(id);
+                JSONArray s = kr ? Nav.krServers(id) : Nav.movServers(id, epSlug);
                 runOnUiThread(() -> {
                     if (s.length() == 0) { status("لا توجد سيرفرات لهذه الحلقة"); return; }
                     servers = s; title = newTitle; titleTv.setText(newTitle);

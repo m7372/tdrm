@@ -3,12 +3,23 @@ package com.alameere.drama;
 import android.app.Activity;
 import android.app.ProgressDialog;
 import android.content.Intent;
+import android.net.Uri;
 import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -107,8 +118,163 @@ public final class Nav {
         }
     }
 
+    private static final class Page {
+        final String body, url, cookies;
+        Page(String body, String url, String cookies) { this.body = body; this.url = url; this.cookies = cookies; }
+    }
+
+    private static String readAll(InputStream in) throws Exception {
+        if (in == null) return "";
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384]; int n;
+        while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+        in.close();
+        return out.toString("UTF-8");
+    }
+
+    private static Page httpPage(String url, String cookies, String referer,
+                                 String postJson, String csrf) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(15000);
+        c.setInstanceFollowRedirects(true);
+        c.setRequestProperty("User-Agent", Api.BROWSER_UA);
+        c.setRequestProperty("Accept", postJson == null ? "text/html,application/xhtml+xml,*/*" : "application/json");
+        if (cookies != null && !cookies.isEmpty()) c.setRequestProperty("Cookie", cookies);
+        if (referer != null && !referer.isEmpty()) c.setRequestProperty("Referer", referer);
+        if (postJson != null) {
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            c.setRequestProperty("X-Requested-With", "XMLHttpRequest");
+            if (csrf != null && !csrf.isEmpty()) c.setRequestProperty("X-CSRF-TOKEN", csrf);
+            try { URI u = new URI(url); c.setRequestProperty("Origin", u.getScheme() + "://" + u.getHost()); }
+            catch (Exception ignored) {}
+            try (OutputStream o = c.getOutputStream()) { o.write(postJson.getBytes(StandardCharsets.UTF_8)); }
+        }
+        int code = c.getResponseCode();
+        String body = readAll(code >= 200 && code < 400 ? c.getInputStream() : c.getErrorStream());
+        if (code < 200 || code >= 400) throw new java.io.IOException("HTTP " + code);
+        StringBuilder ck = new StringBuilder(cookies == null ? "" : cookies);
+        for (Map.Entry<String, List<String>> e : c.getHeaderFields().entrySet()) {
+            if (e.getKey() == null || !e.getKey().equalsIgnoreCase("Set-Cookie") || e.getValue() == null) continue;
+            for (String v : e.getValue()) {
+                String pair = v.split(";", 2)[0].trim();
+                if (!pair.isEmpty() && ck.indexOf(pair.split("=", 2)[0] + "=") < 0) {
+                    if (ck.length() > 0) ck.append("; ");
+                    ck.append(pair);
+                }
+            }
+        }
+        return new Page(body, c.getURL().toString(), ck.toString());
+    }
+
+    private static String group(String text, String regex) {
+        Matcher m = Pattern.compile(regex, Pattern.DOTALL).matcher(text);
+        return m.find() ? m.group(1).replace("\\/", "/") : "";
+    }
+
+    private static String absolute(String base, String url) {
+        if (url == null) return "";
+        url = url.replace("&amp;", "&").trim();
+        if (url.startsWith("//")) return "https:" + url;
+        try { return new URI(base).resolve(url).toString(); } catch (Exception e) { return url; }
+    }
+
+    private static final Pattern PLAYABLE_HOST = Pattern.compile(
+            "(?i)\\b(vinovo|mixdrop|m1xdrop|doodstream|uqload|fastvid|earnvids|voe|content|upbolt|lulustream|savefiles|streamhls|ok)\\b");
+
+    /**
+     * The الأميري API returns one signed stream, but the source title page
+     * carries the full watch-server list (earnvids, vinovo, uqload, voe, ...)
+     * and download entries in the other qualities (e.g. 720 + 480). Add both
+     * so Arabic/foreign titles behave like the Turkish source.
+     */
+    private static void addMyCimaServers(JSONArray out, String slug) {
+        if (slug == null || slug.trim().isEmpty()) return;
+        String encoded = Uri.encode(slug.trim());
+        for (String base : new String[]{"https://mycima2.net", "https://mycima-wecima.net"}) {
+            int before = out.length();
+            try {
+                String watchUrl = base + "/watch/" + encoded;
+                Page watch = httpPage(watchUrl, null, base + "/", null, null);
+                String serversJson = group(watch.body, "const servers = (\\[.*?\\]);");
+                String key = group(watch.body, "const watchResolveKey = \"([^\"]+)\"");
+                String csrf = group(watch.body, "const csrfToken = \"([^\"]+)\"");
+                String resolveUrl = group(watch.body, "const resolveUrl = \"([^\"]+)\"");
+                if (resolveUrl.isEmpty()) resolveUrl = base + "/watch/resolve";
+                if (!serversJson.isEmpty() && !key.isEmpty()) {
+                    JSONArray servers = new JSONArray(serversJson);
+                    for (int i = 0; i < servers.length(); i++) {
+                        JSONObject srv = servers.optJSONObject(i);
+                        if (srv == null) continue;
+                        try {
+                            JSONObject body = new JSONObject()
+                                    .put("key", key)
+                                    .put("token", srv.optString("resolve_token"))
+                                    .put("human_signal", JSONObject.NULL);
+                            Page resolved = httpPage(resolveUrl, watch.cookies, watch.url, body.toString(), csrf);
+                            String mUrl = absolute(watch.url, new JSONObject(resolved.body).optString("url"));
+                            if (mUrl.isEmpty()) continue;
+                            Page wrapper = httpPage(mUrl, watch.cookies, watch.url, null, null);
+                            String embed = "";
+                            Matcher frames = Pattern.compile("<iframe[^>]+src=[\"']([^\"']+)[\"']",
+                                    Pattern.CASE_INSENSITIVE).matcher(wrapper.body);
+                            while (frames.find()) {
+                                String candidate = absolute(wrapper.url, frames.group(1));
+                                if (!candidate.contains("mycima")) { embed = candidate; break; }
+                            }
+                            addMovServer(out, srv.optString("name", "سيرفر " + (i + 1)),
+                                    embed.isEmpty() ? mUrl : embed, null, watch.url);
+                        } catch (Exception ignored) {}
+                    }
+                }
+
+                // Other qualities live on the download page (720/480/...).
+                // Add the playable hosters in qualities other than the watch
+                // quality (the highest listed), named with their quality.
+                try {
+                    String downloadUrl = base + "/download/" + encoded;
+                    Page download = httpPage(downloadUrl, watch.cookies, watch.url, null, null);
+                    List<String[]> entries = new ArrayList<>();
+                    int maxQuality = 0;
+                    Matcher anchors = Pattern.compile("<a[^>]+href=\"([^\"]+)\"[^>]*>(.*?)</a>",
+                            Pattern.DOTALL | Pattern.CASE_INSENSITIVE).matcher(download.body);
+                    while (anchors.find()) {
+                        String name = anchors.group(2).replaceAll("<[^>]+>", " ")
+                                .replace("&amp;", "&").replaceAll("\\s+", " ").trim();
+                        int quality = Extractor.heightOf(name);
+                        if (quality <= 0 || !PLAYABLE_HOST.matcher(name).find()) continue;
+                        String href = absolute(download.url, anchors.group(1));
+                        if (!href.contains("/m/")) continue;
+                        entries.add(new String[]{name, href, String.valueOf(quality)});
+                        if (quality > maxQuality) maxQuality = quality;
+                    }
+                    Set<String> seenNames = new HashSet<>();
+                    int added = 0;
+                    for (String[] e : entries) {
+                        int quality = Integer.parseInt(e[2]);
+                        if (out.length() > before && quality == maxQuality) continue;
+                        String host = e[0].replaceAll("(?i)\\b(2160|1440|1080|720|576|480|360|270|240)p?\\b", "")
+                                .replace(".", " ").replaceAll("\\s+", " ").trim();
+                        String label = host + " • " + quality + "p";
+                        if (!seenNames.add(label.toLowerCase()) || added >= 10) continue;
+                        int oldLength = out.length();
+                        addMovServer(out, label, e[1], null, download.url);
+                        if (out.length() > oldLength) added++;
+                    }
+                } catch (Exception ignored) {}
+            } catch (Exception ignored) {}
+            if (out.length() > before) return;
+        }
+    }
+
     /** Movies-source stream: signed and short-lived, so never cached. */
     public static JSONArray movServers(String realId) throws Exception {
+        return movServers(realId, null);
+    }
+
+    public static JSONArray movServers(String realId, String slug) throws Exception {
         JSONObject j = Api.obj(Api.fetch(Api.MOV + "?action=stream&realid=" + Api.enc(realId), null));
         JSONArray out = new JSONArray();
         String ua = j.optString("user_agent");
@@ -119,6 +285,7 @@ public final class Nav {
                 "sources", "qualities", "links"}) {
             collectMovServers(out, j.opt(key), ua);
         }
+        addMyCimaServers(out, slug);
         return out;
     }
 
@@ -132,7 +299,8 @@ public final class Nav {
             JSONObject meta = p.optJSONObject("meta");
             String n = meta != null ? meta.optString("number") : "";
             if (n.isEmpty()) { Matcher m = Pattern.compile("الحلقة\\s*(\\d+)").matcher(p.optString("title")); n = m.find() ? m.group(1) : String.valueOf(i + 1); }
-            list.add(new JSONObject().put("id", p.optString("realid", p.optString("id"))).put("n", n));
+            list.add(new JSONObject().put("id", p.optString("realid", p.optString("id"))).put("n", n)
+                    .put("slug", p.optString("wecima_slug")));
         }
         Collections.sort(list, (x, y) -> num(x.optString("n")) - num(y.optString("n")));
         JSONArray out = new JSONArray(); for (JSONObject o : list) out.put(o);
@@ -146,7 +314,10 @@ public final class Nav {
     interface Fetch { JSONArray get() throws Exception; }
 
     public static void playKr(Activity a, String epId, String title, JSONObject ctx) { launch(a, title, () -> krServers(epId), ctx, epId); }
-    public static void playMov(Activity a, String realId, String title, JSONObject ctx) { launch(a, title, () -> movServers(realId), ctx, realId); }
+    public static void playMov(Activity a, String realId, String title, JSONObject ctx) { playMov(a, realId, null, title, ctx); }
+    public static void playMov(Activity a, String realId, String slug, String title, JSONObject ctx) {
+        launch(a, title, () -> movServers(realId, slug), ctx, realId);
+    }
 
     @SuppressWarnings("deprecation")
     private static void launch(Activity a, String title, Fetch f, JSONObject ctx, String curId) {
