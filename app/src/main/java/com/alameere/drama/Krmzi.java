@@ -21,7 +21,11 @@ public final class Krmzi {
     private static final Pattern ANCHOR = Pattern.compile(
             "<a\\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern IMG = Pattern.compile(
-            "<img\\b[^>]*(?:data-src|data-lazy-src|src)=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
+            "(?:data-src|data-lazy-src|data-original|src)=[\"']([^\"']+\\.(?:jpg|jpeg|png|webp)[^\"']*)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SRCSET = Pattern.compile(
+            "(?:data-srcset|srcset)=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern BGIMG = Pattern.compile(
+            "background(?:-image)?\\s*:[^;]*url\\(['\"]?([^)'\"]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern TITLE_ATTR = Pattern.compile("title=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
     private static final Pattern IFRAME = Pattern.compile(
             "<iframe\\b[^>]*(?:data-src|src)=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
@@ -50,7 +54,18 @@ public final class Krmzi {
         return url;
     }
 
+    private static java.util.Map<String, String> cssBackgrounds(String html) {
+        java.util.Map<String, String> map = new java.util.HashMap<>();
+        Matcher st = Pattern.compile("<style[^>]*>(.*?)</style>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+        while (st.find()) {
+            Matcher rule = Pattern.compile("\\.([A-Za-z0-9_-]+)[^{]*\\{[^}]*url\\(['\"]?([^)'\"]+)", Pattern.CASE_INSENSITIVE).matcher(st.group(1));
+            while (rule.find()) map.put(rule.group(1), rule.group(2));
+        }
+        return map;
+    }
+
     private static List<Item> parseCards(String html, String kind) {
+        java.util.Map<String, String> cssBg = cssBackgrounds(html);
         List<Item> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         Matcher m = ANCHOR.matcher(html);
@@ -71,8 +86,29 @@ public final class Krmzi {
             if (title.isEmpty()) title = strip(inner);
             if (title.isEmpty() || title.length() < 3) continue;
             String img = "";
+            // Poster may sit inside the anchor, or in the card around it.
+            int from = Math.max(0, m.start() - 1200);
+            int to = Math.min(html.length(), m.end() + 400);
+            String around = html.substring(from, to);
             Matcher im = IMG.matcher(inner);
             if (im.find()) img = abs(im.group(1));
+            if (img.isEmpty()) { Matcher ss = SRCSET.matcher(around); if (ss.find()) img = abs(ss.group(1).trim().split("\\s+")[0]); }
+            if (img.isEmpty()) { Matcher bg = BGIMG.matcher(around); if (bg.find()) img = abs(bg.group(1)); }
+            if (img.isEmpty()) {
+                Matcher all = IMG.matcher(around);
+                String last = "";
+                while (all.find()) { if (all.start() + from <= m.start()) last = all.group(1); }
+                if (!last.isEmpty()) img = abs(last);
+            }
+            if (img.isEmpty() && !cssBg.isEmpty()) {
+                Matcher cls = Pattern.compile("class=[\"']([^\"']+)[\"']").matcher(around);
+                while (cls.find() && img.isEmpty()) {
+                    for (String c : cls.group(1).split("\\s+")) {
+                        if (cssBg.containsKey(c)) { img = abs(cssBg.get(c)); break; }
+                    }
+                }
+            }
+            if (img.contains("data:image") || img.endsWith(".svg")) img = "";
             Item it = new Item();
             it.type = ep ? Item.KR_EPISODE : Item.KR_SERIES;
             it.id = href;
