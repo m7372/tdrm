@@ -19,6 +19,11 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import androidx.annotation.NonNull;
 import androidx.annotation.OptIn;
 import androidx.appcompat.app.AlertDialog;
@@ -94,6 +99,8 @@ public class PlayerActivity extends Base {
     private int gesture = 0; // 1 brightness, 2 volume
     private AudioManager audio;
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private WebView sniffer;
+    private Runnable sniffTimeout;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -336,6 +343,7 @@ public class PlayerActivity extends Base {
         if (i >= servers.length()) { allFailed(); return; }
         idx = i;
         started = false;
+        stopSniffer();
         selectedVariantUrl = "";
         Extractor.Resolved cached = resolved.get(i);
         if (cached != null) { play(cached); return; }
@@ -356,10 +364,87 @@ public class PlayerActivity extends Base {
                 probing.remove(i);
                 if (fr != null) { resolved.put(i, fr); variants.put(i, vs); }
                 if (idx != i) return;
-                if (fr == null) { if (autoChain) startServer(i + 1); else { status("تعذر استخراج البث من " + serverName(i) + "\nاختر سيرفراً آخر من ☰ السيرفرات"); pv.showController(); } }
+                if (fr == null) sniff(i, url, g);
                 else play(fr);
             });
         });
+    }
+
+    /**
+     * Last resort extraction: load the embed page in a hidden WebView and
+     * capture the stream URL its own player requests, then play that link
+     * in the internal player. The WebView never shows video itself.
+     */
+    private void sniff(int i, String url, int g) {
+        if (isFinishing() || g != gen || idx != i) return;
+        status("جاري سحب البث من " + serverName(i) + "...");
+        stopSniffer();
+        final boolean[] done = {false};
+        WebView w = new WebView(this);
+        sniffer = w;
+        w.setVisibility(View.INVISIBLE);
+        root.addView(w, new FrameLayout.LayoutParams(2, 2));
+        WebSettings ws = w.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setUserAgentString(Api.BROWSER_UA);
+        ws.setLoadsImagesAutomatically(false);
+        String referer = servers.optJSONObject(i) == null ? "" : servers.optJSONObject(i).optString("referer");
+        w.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+                String u = req.getUrl() == null ? "" : req.getUrl().toString();
+                String low = u.toLowerCase(Locale.US);
+                if (!done[0] && (low.contains(".m3u8") || low.contains(".mp4"))
+                        && !low.contains("thumb") && !low.contains("preview") && !low.contains(".jpg")) {
+                    done[0] = true;
+                    String ref = req.getRequestHeaders() == null ? null : req.getRequestHeaders().get("Referer");
+                    if (ref == null || ref.isEmpty()) {
+                        try { URI uri = new URI(url); ref = uri.getScheme() + "://" + uri.getHost() + "/"; } catch (Exception ignored) {}
+                    }
+                    String ua = req.getRequestHeaders() == null ? null : req.getRequestHeaders().get("User-Agent");
+                    Extractor.Resolved r = new Extractor.Resolved(u, ua == null || ua.isEmpty() ? Api.BROWSER_UA : ua, ref);
+                    ui.post(() -> {
+                        if (isFinishing() || g != gen || idx != i) return;
+                        stopSniffer();
+                        resolved.put(i, r);
+                        Api.IO.execute(() -> {
+                            List<Extractor.Variant> vs = Extractor.variants(r);
+                            ui.post(() -> { if (g == gen) variants.put(i, vs); });
+                        });
+                        play(r);
+                    });
+                }
+                return super.shouldInterceptRequest(view, req);
+            }
+            @Override public void onPageFinished(WebView view, String pageUrl) {
+                // Nudge the embed's own player so it requests the stream.
+                view.evaluateJavascript(
+                        "try{document.querySelectorAll('video').forEach(function(v){v.muted=true;v.play&&v.play();});}catch(e){}"
+                        + "try{var b=document.querySelector('.vjs-big-play-button,.jw-icon-display,.plyr__control--overlaid,[class*=play]');b&&b.click();}catch(e){}"
+                        + "try{if(window.jwplayer){var p=jwplayer();p&&p.play&&p.play();}}catch(e){}", null);
+            }
+        });
+        Map<String, String> headers = new HashMap<>();
+        if (!referer.isEmpty()) headers.put("Referer", referer);
+        w.loadUrl(url, headers);
+        sniffTimeout = () -> {
+            if (done[0] || isFinishing() || g != gen || idx != i) return;
+            done[0] = true;
+            stopSniffer();
+            if (autoChain && i + 1 < servers.length()) startServer(i + 1);
+            else if (autoChain) allFailed();
+            else { status("تعذر استخراج البث من " + serverName(i) + "\nاختر سيرفراً آخر من ☰ السيرفرات"); pv.showController(); }
+        };
+        ui.postDelayed(sniffTimeout, 25000);
+    }
+
+    private void stopSniffer() {
+        if (sniffTimeout != null) { ui.removeCallbacks(sniffTimeout); sniffTimeout = null; }
+        if (sniffer != null) {
+            try { sniffer.stopLoading(); root.removeView(sniffer); sniffer.destroy(); } catch (Exception ignored) {}
+            sniffer = null;
+        }
     }
 
     private static boolean webOnly(String u) {
