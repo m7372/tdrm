@@ -382,21 +382,24 @@ public class PlayerActivity extends Base {
         final boolean[] done = {false};
         WebView w = new WebView(this);
         sniffer = w;
-        w.setVisibility(View.INVISIBLE);
-        root.addView(w, new FrameLayout.LayoutParams(2, 2));
+        w.setAlpha(0f);
+        root.addView(w, new FrameLayout.LayoutParams(-1, -1));
         WebSettings ws = w.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setUserAgentString(Api.BROWSER_UA);
-        ws.setLoadsImagesAutomatically(false);
+        ws.setLoadsImagesAutomatically(true);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        android.webkit.CookieManager.getInstance().setAcceptCookie(true);
+        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
         String referer = servers.optJSONObject(i) == null ? "" : servers.optJSONObject(i).optString("referer");
         w.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 String u = req.getUrl() == null ? "" : req.getUrl().toString();
                 String low = u.toLowerCase(Locale.US);
-                if (!done[0] && (low.contains(".m3u8") || low.contains(".mp4"))
-                        && !low.contains("thumb") && !low.contains("preview") && !low.contains(".jpg")) {
+                if (!done[0] && (low.contains(".m3u8") || low.contains(".mp4") || low.contains("/master") || low.contains("playlist"))
+                        && !low.contains("thumb") && !low.contains("preview") && !low.contains(".jpg") && !low.contains(".png") && !low.contains(".css") && !low.contains(".js")) {
                     done[0] = true;
                     String ref = req.getRequestHeaders() == null ? null : req.getRequestHeaders().get("Referer");
                     if (ref == null || ref.isEmpty()) {
@@ -418,11 +421,7 @@ public class PlayerActivity extends Base {
                 return super.shouldInterceptRequest(view, req);
             }
             @Override public void onPageFinished(WebView view, String pageUrl) {
-                // Nudge the embed's own player so it requests the stream.
-                view.evaluateJavascript(
-                        "try{document.querySelectorAll('video').forEach(function(v){v.muted=true;v.play&&v.play();});}catch(e){}"
-                        + "try{var b=document.querySelector('.vjs-big-play-button,.jw-icon-display,.plyr__control--overlaid,[class*=play]');b&&b.click();}catch(e){}"
-                        + "try{if(window.jwplayer){var p=jwplayer();p&&p.play&&p.play();}}catch(e){}", null);
+                nudge(view, done, i, url, g);
             }
         });
         Map<String, String> headers = new HashMap<>();
@@ -436,7 +435,34 @@ public class PlayerActivity extends Base {
             else if (autoChain) allFailed();
             else { status("تعذر استخراج البث من " + serverName(i) + "\nاختر سيرفراً آخر من ☰ السيرفرات"); pv.showController(); }
         };
-        ui.postDelayed(sniffTimeout, 25000);
+        ui.postDelayed(sniffTimeout, 40000);
+    }
+
+    private void nudge(WebView view, boolean[] done, int i, String url, int g) {
+        if (done[0] || isFinishing() || g != gen || idx != i || sniffer != view) return;
+        view.evaluateJavascript(
+                "(function(){try{document.querySelectorAll('video').forEach(function(v){v.muted=true;var p=v.play&&v.play();p&&p.catch&&p.catch(function(){});});}catch(e){}"
+                + "try{var b=document.querySelector('.vjs-big-play-button,.jw-icon-display,.plyr__control--overlaid,button[class*=play],[id*=play]');b&&b.click();}catch(e){}"
+                + "try{if(window.jwplayer){var p=jwplayer();p&&p.play&&p.play();}}catch(e){}"
+                + "try{var v=document.querySelector('video');if(v&&(v.currentSrc||v.src))return v.currentSrc||v.src;}catch(e){}"
+                + "try{if(window.jwplayer){var pl=jwplayer().getPlaylist&&jwplayer().getPlaylist();if(pl&&pl[0]&&pl[0].sources&&pl[0].sources[0])return pl[0].sources[0].file;}}catch(e){}"
+                + "return '';})()",
+                value -> {
+                    if (done[0] || value == null) return;
+                    String u = value.replace("\\/", "/").replaceAll("^\"|\"$", "");
+                    String low = u.toLowerCase(Locale.US);
+                    if ((low.contains(".m3u8") || low.contains(".mp4")) && low.startsWith("http")) {
+                        done[0] = true;
+                        String ref;
+                        try { URI uri = new URI(url); ref = uri.getScheme() + "://" + uri.getHost() + "/"; } catch (Exception e) { ref = null; }
+                        Extractor.Resolved r = new Extractor.Resolved(u, Api.BROWSER_UA, ref);
+                        if (isFinishing() || g != gen || idx != i) return;
+                        stopSniffer();
+                        resolved.put(i, r);
+                        play(r);
+                    }
+                });
+        ui.postDelayed(() -> nudge(view, done, i, url, g), 3000);
     }
 
     private void stopSniffer() {
