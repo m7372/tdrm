@@ -524,35 +524,46 @@ public class PlayerActivity extends Base {
 
     private void qualityDialog() {
         if (player == null) { Toast.makeText(this, "انتظر بدء التشغيل", Toast.LENGTH_SHORT).show(); return; }
-        // Quality means the current server's qualities only; switching
-        // servers lives behind its own button.
-        final List<String> names = new ArrayList<>();
-        final List<Integer> hs = new ArrayList<>();
-        final List<Extractor.Variant> chosenVariants = new ArrayList<>();
-        names.add("تلقائي (حسب سرعة الإنترنت)"); hs.add(0); chosenVariants.add(null);
-        int checked = pinH == 0 && selectedVariantUrl.isEmpty() ? 0 : -1;
-        List<Extractor.Variant> vs = variants.get(idx);
-        if (vs != null) for (Extractor.Variant v : vs) {
-            String label = v.h > 0 ? qLabel(v.h)
-                    : (!v.name.isEmpty() ? v.name
-                    : (v.bw > 0 ? String.format(Locale.US, "%.1f Mbps", v.bw / 1_000_000f) : "جودة"));
-            if (v.h > 0 && v.bw > 0) label += String.format(Locale.US, " • %.1f Mbps", v.bw / 1_000_000f);
-            if (v.url.equals(selectedVariantUrl)) checked = names.size();
-            names.add(label); hs.add(v.h); chosenVariants.add(v);
+        if (started) probeOthers();
+        // One entry per quality across every server: several hosters carry
+        // the same episode at 720p, 480p... and each is its own server, so
+        // the current server alone often looks single-quality. Choosing a
+        // quality plays it from the best server that offers it.
+        Map<Integer, Extractor.Variant> variantByHeight = new HashMap<>();
+        Map<Integer, Integer> serverByHeight = new HashMap<>();
+        List<Integer> order = new ArrayList<>();
+        order.add(idx);
+        for (int i = 0; i < servers.length(); i++) if (i != idx) order.add(i);
+        for (int s : order) {
+            List<Extractor.Variant> vs = variants.get(s);
+            if (vs != null) for (Extractor.Variant v : vs) {
+                if (v.h <= 0) continue;
+                if (!serverByHeight.containsKey(v.h)) {
+                    serverByHeight.put(v.h, s);
+                    variantByHeight.put(v.h, v);
+                }
+            }
+            for (int h : heights(s)) if (!serverByHeight.containsKey(h)) serverByHeight.put(h, s);
         }
-        if (names.size() == 1) for (int h : heights(idx)) {
-            if (h == pinH && selectedVariantUrl.isEmpty()) checked = names.size();
-            names.add(qLabel(h)); hs.add(h); chosenVariants.add(null);
-        }
-        if (names.size() == 1) {
+        List<Integer> hs = new ArrayList<>(serverByHeight.keySet());
+        Collections.sort(hs, (a, b) -> b - a);
+        int pending = 0;
+        for (int i = 0; i < servers.length(); i++) if (probing.contains(i)) pending++;
+        if (hs.isEmpty()) {
             new AlertDialog.Builder(this).setTitle("الجودة")
-                    .setMessage(probing.contains(idx)
-                            ? "جاري فحص جودات " + serverName(idx) + "..."
-                            : "هذا السيرفر يوفر جودة واحدة فقط. لجودات أخرى بدّل السيرفر من ☰ السيرفرات.")
+                    .setMessage(pending > 0 ? "جاري فحص الجودات..." : "هذا المصدر يوفر جودة واحدة فقط.")
                     .setPositiveButton("حسناً", null).show();
             return;
         }
-        new AlertDialog.Builder(this).setTitle("الجودة — " + serverName(idx))
+        final List<String> names = new ArrayList<>();
+        names.add("تلقائي (حسب سرعة الإنترنت)");
+        int checked = pinH == 0 && selectedVariantUrl.isEmpty() ? 0 : -1;
+        for (int h : hs) {
+            if (h == pinH) checked = names.size();
+            names.add(qLabel(h));
+        }
+        String t = "الجودة" + (pending > 0 ? "  (جاري فحص " + pending + "...)" : "");
+        new AlertDialog.Builder(this).setTitle(t)
                 .setSingleChoiceItems(names.toArray(new String[0]), checked, (d, w) -> {
                     d.dismiss();
                     if (w == 0) {
@@ -563,14 +574,15 @@ public class PlayerActivity extends Base {
                         } else applyPin();
                         return;
                     }
-                    Extractor.Variant v = chosenVariants.get(w);
-                    if (v != null) { startVariant(idx, v); return; }
-                    pinH = hs.get(w);
-                    if (selectedVariantUrl.isEmpty()) applyPin();
-                    else {
-                        if (player != null && started) resumeAt = player.getCurrentPosition();
-                        startServer(idx);
-                    }
+                    int h = hs.get(w - 1);
+                    int s = serverByHeight.get(h);
+                    Extractor.Variant v = variantByHeight.get(h);
+                    if (player != null && started) resumeAt = player.getCurrentPosition();
+                    if (v != null) { startVariant(s, v); return; }
+                    pinH = h;
+                    if (s == idx && selectedVariantUrl.isEmpty()) { applyPin(); return; }
+                    autoChain = false;
+                    startServer(s);
                 }).show();
     }
 
