@@ -356,7 +356,7 @@ public class PlayerActivity extends Base {
                 probing.remove(i);
                 if (fr != null) { resolved.put(i, fr); variants.put(i, vs); }
                 if (idx != i) return;
-                if (fr == null) { if (autoChain) startServer(i + 1); else { status(""); webFallback(i); } }
+                if (fr == null) { if (autoChain) startServer(i + 1); else { status("تعذر استخراج البث من " + serverName(i) + "\nاختر سيرفراً آخر من ☰ السيرفرات"); pv.showController(); } }
                 else play(fr);
             });
         });
@@ -622,23 +622,12 @@ public class PlayerActivity extends Base {
 
     private void allFailed() {
         status("");
-        new AlertDialog.Builder(this).setTitle("تعذر التشغيل المباشر")
-                .setMessage("لم أستطع استخراج رابط مباشر من السيرفرات. افتح أحدها في المشغل البديل؟")
-                .setPositiveButton("المشغل البديل", (d, w) -> webFallback(0))
+        new AlertDialog.Builder(this).setTitle("تعذر التشغيل")
+                .setMessage("لم أستطع استخراج رابط بث مباشر من السيرفرات. جرّب سيرفراً آخر أو أعد المحاولة.")
+                .setPositiveButton("السيرفرات", (d, w) -> serversDialog())
+                .setNeutralButton("إعادة المحاولة", (d, w) -> { autoChain = true; resolved.clear(); variants.clear(); startServer(0); })
                 .setNegativeButton("رجوع", (d, w) -> finish())
                 .setCancelable(false).show();
-    }
-
-    private void webFallback(int i) {
-        String[] n = new String[servers.length()];
-        for (int k = 0; k < n.length; k++) n[k] = serverName(k);
-        new AlertDialog.Builder(this).setTitle("اختر سيرفراً للمشغل البديل").setItems(n, (d, w) -> {
-            Intent in = new Intent(this, WebPlayerActivity.class);
-            in.putExtra("url", servers.optJSONObject(w).optString("url"));
-            in.putExtra("title", title);
-            startActivity(in);
-            finish();
-        }).setNegativeButton("إلغاء", null).show();
     }
 
     // ---------- seasons & episodes side panel ----------
