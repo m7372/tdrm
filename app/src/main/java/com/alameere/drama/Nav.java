@@ -37,18 +37,11 @@ public final class Nav {
         return 2;
     }
 
-    /** Turkish episode servers, best extractable first. */
+    /** Turkish episode servers from the قرمزي site, best extractable first. */
     public static JSONArray krServers(String epId) throws Exception {
-        JSONObject j = Api.obj(Api.get(Api.KR + "ep.php?epid=" + Api.enc(epId), false));
-        JSONArray s = j.optJSONArray("servers");
+        JSONArray s = Krmzi.servers(epId);
         List<JSONObject> list = new ArrayList<>();
-        if (s != null) for (int i = 0; i < s.length(); i++) {
-            JSONObject x = s.optJSONObject(i); if (x == null) continue;
-            String u = x.optString("embed_url", x.optString("url"));
-            if (u.startsWith("//")) u = "https:" + u;
-            if (u.isEmpty()) continue;
-            list.add(new JSONObject().put("name", x.optString("name", "سيرفر " + (i + 1))).put("url", u));
-        }
+        for (int i = 0; i < s.length(); i++) list.add(s.getJSONObject(i));
         Collections.sort(list, (p, q) -> rank(p.optString("url")) - rank(q.optString("url")));
         JSONArray out = new JSONArray(); for (JSONObject o : list) out.put(o);
         return out;

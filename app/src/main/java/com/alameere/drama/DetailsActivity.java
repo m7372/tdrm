@@ -125,7 +125,7 @@ public class DetailsActivity extends Base {
         spin.setVisibility(View.VISIBLE);
         Api.IO.execute(() -> {
             try {
-                JSONObject d = Api.obj(Api.get(Api.KR + "series.php?id=" + Api.enc(item.id), force));
+                JSONObject d = Krmzi.seriesDetails(item.id);
                 runOnUiThread(() -> {
                     spin.setVisibility(View.GONE);
                     String cover = d.optString("cover");

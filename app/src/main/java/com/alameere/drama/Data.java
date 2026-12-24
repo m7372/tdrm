@@ -17,9 +17,9 @@ public final class Data {
     public static Loader of(String kind, String arg) {
         switch (kind) {
             case K_KR_LATEST:
-                return (p, f) -> p > 1 ? Collections.<Item>emptyList() : Item.krEpisodes(Api.obj(Api.get(Api.KR + "?action=lastep", f)));
+                return (p, f) -> p > 1 ? Collections.<Item>emptyList() : Krmzi.latest();
             case K_KR_SERIES:
-                return (p, f) -> p > 1 ? Collections.<Item>emptyList() : Item.krSeries(Api.obj(Api.get(Api.KR, f)));
+                return (p, f) -> p > 1 ? Collections.<Item>emptyList() : Krmzi.series();
             case K_MOV_LATEST:
                 return (p, f) -> Item.movPosts(Api.obj(Api.get(Api.MOV + "?action=posts&page=" + p + "&per_page=30", f)));
             case K_MOV_CAT:
@@ -29,7 +29,7 @@ public final class Data {
                 return (p, f) -> {
                     List<Item> out = new ArrayList<>();
                     if (p == 1) {
-                        try { out.addAll(Item.krSeries(Api.obj(Api.get(Api.KR + "?q=" + Api.enc(arg), f)))); } catch (Exception ignored) {}
+                        try { out.addAll(Krmzi.search(arg)); } catch (Exception ignored) {}
                     }
                     try { out.addAll(Item.movPosts(Api.obj(Api.get(Api.MOV + "?action=posts&page=" + p + "&per_page=30&search=" + Api.enc(arg), f)))); }
                     catch (Exception e) { if (out.isEmpty() && p == 1) throw e; }
