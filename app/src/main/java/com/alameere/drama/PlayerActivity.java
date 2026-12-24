@@ -364,7 +364,7 @@ public class PlayerActivity extends Base {
 
     private static boolean webOnly(String u) {
         String l = u.toLowerCase(Locale.US);
-        return l.contains("ok.ru") || l.contains("mail.ru");
+        return l.contains("mail.ru");
     }
 
     /** Once playback starts, look up the qualities of the other servers in the background. */
