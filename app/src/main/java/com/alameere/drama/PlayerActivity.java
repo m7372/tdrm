@@ -524,75 +524,53 @@ public class PlayerActivity extends Base {
 
     private void qualityDialog() {
         if (player == null) { Toast.makeText(this, "انتظر بدء التشغيل", Toast.LENGTH_SHORT).show(); return; }
-        if (started) probeOthers();
+        // Quality means the current server's qualities only; switching
+        // servers lives behind its own button.
         final List<String> names = new ArrayList<>();
-        final List<int[]> acts = new ArrayList<>();
+        final List<Integer> hs = new ArrayList<>();
         final List<Extractor.Variant> chosenVariants = new ArrayList<>();
-        names.add("تلقائي (حسب سرعة الإنترنت)"); acts.add(new int[]{-1, 0}); chosenVariants.add(null);
+        names.add("تلقائي (حسب سرعة الإنترنت)"); hs.add(0); chosenVariants.add(null);
         int checked = pinH == 0 && selectedVariantUrl.isEmpty() ? 0 : -1;
-        List<Integer> order = new ArrayList<>();
-        order.add(idx);
-        for (int i = 0; i < servers.length(); i++) if (i != idx) order.add(i);
-        for (int s : order) {
-            List<Extractor.Variant> vs = variants.get(s);
-            boolean listed = false;
-            if (vs != null) for (Extractor.Variant v : vs) {
-                String label = v.h > 0 ? qLabel(v.h)
-                        : (!v.name.isEmpty() ? v.name
-                        : (v.bw > 0 ? String.format(Locale.US, "%.1f Mbps", v.bw / 1_000_000f) : "جودة"));
-                if (v.h > 0 && v.bw > 0) label += String.format(Locale.US, " • %.1f Mbps", v.bw / 1_000_000f);
-                if (s == idx && v.url.equals(selectedVariantUrl)) checked = names.size();
-                names.add((s == idx ? "▶ " : "") + label + "  —  " + serverName(s));
-                acts.add(new int[]{s, v.h});
-                chosenVariants.add(v);
-                listed = true;
-            }
-            if (listed) continue;
-            List<Integer> hs = heights(s);
-            if (!hs.isEmpty()) {
-                for (int h : hs) {
-                    if (s == idx && h == pinH && selectedVariantUrl.isEmpty()) checked = names.size();
-                    names.add((s == idx ? "▶ " : "") + qLabel(h) + "  —  " + serverName(s));
-                    acts.add(new int[]{s, h});
-                    chosenVariants.add(null);
-                }
-            } else {
-                // Never hide another server just because its quality could not
-                // be probed yet; choosing it switches to that server.
-                names.add((s == idx ? "▶ " : "") + serverName(s));
-                acts.add(new int[]{s, 0});
-                chosenVariants.add(null);
-            }
+        List<Extractor.Variant> vs = variants.get(idx);
+        if (vs != null) for (Extractor.Variant v : vs) {
+            String label = v.h > 0 ? qLabel(v.h)
+                    : (!v.name.isEmpty() ? v.name
+                    : (v.bw > 0 ? String.format(Locale.US, "%.1f Mbps", v.bw / 1_000_000f) : "جودة"));
+            if (v.h > 0 && v.bw > 0) label += String.format(Locale.US, " • %.1f Mbps", v.bw / 1_000_000f);
+            if (v.url.equals(selectedVariantUrl)) checked = names.size();
+            names.add(label); hs.add(v.h); chosenVariants.add(v);
         }
-        int pending = 0;
-        for (int i = 0; i < servers.length(); i++) if (probing.contains(i)) pending++;
-        if (names.size() == 2 && pending == 0 && servers.length() == 1) {
-            int h = acts.get(1)[1];
+        if (names.size() == 1) for (int h : heights(idx)) {
+            if (h == pinH && selectedVariantUrl.isEmpty()) checked = names.size();
+            names.add(qLabel(h)); hs.add(h); chosenVariants.add(null);
+        }
+        if (names.size() == 1) {
             new AlertDialog.Builder(this).setTitle("الجودة")
-                    .setMessage("هذا المصدر يوفر جودة واحدة فقط" + (h > 0 ? ": " + qLabel(h) : "") + ".")
+                    .setMessage(probing.contains(idx)
+                            ? "جاري فحص جودات " + serverName(idx) + "..."
+                            : "هذا السيرفر يوفر جودة واحدة فقط. لجودات أخرى بدّل السيرفر من ☰ السيرفرات.")
                     .setPositiveButton("حسناً", null).show();
             return;
         }
-        String t = "اختر الجودة والسيرفر" + (pending > 0 ? "  (جاري فحص " + pending + " سيرفر...)" : "");
-        new AlertDialog.Builder(this).setTitle(t)
+        new AlertDialog.Builder(this).setTitle("الجودة — " + serverName(idx))
                 .setSingleChoiceItems(names.toArray(new String[0]), checked, (d, w) -> {
                     d.dismiss();
-                    int[] a = acts.get(w);
-                    if (a[0] < 0) {
+                    if (w == 0) {
+                        pinH = 0;
                         if (!selectedVariantUrl.isEmpty()) {
-                            pinH = 0;
                             if (player != null && started) resumeAt = player.getCurrentPosition();
                             startServer(idx);
-                        } else { pinH = 0; applyPin(); }
+                        } else applyPin();
                         return;
                     }
                     Extractor.Variant v = chosenVariants.get(w);
-                    if (v != null) { startVariant(a[0], v); return; }
-                    pinH = a[1];
-                    if (a[0] == idx && selectedVariantUrl.isEmpty()) { applyPin(); return; }
-                    if (player != null && started) resumeAt = player.getCurrentPosition();
-                    autoChain = false;
-                    startServer(a[0]);
+                    if (v != null) { startVariant(idx, v); return; }
+                    pinH = hs.get(w);
+                    if (selectedVariantUrl.isEmpty()) applyPin();
+                    else {
+                        if (player != null && started) resumeAt = player.getCurrentPosition();
+                        startServer(idx);
+                    }
                 }).show();
     }
 
