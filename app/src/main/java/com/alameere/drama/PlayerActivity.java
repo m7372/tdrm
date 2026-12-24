@@ -19,11 +19,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import androidx.annotation.NonNull;
 import androidx.annotation.OptIn;
 import androidx.appcompat.app.AlertDialog;
@@ -92,15 +87,12 @@ public class PlayerActivity extends Base {
     private final Map<Integer, List<Extractor.Variant>> variants = new HashMap<>();
     private final Set<Integer> probing = new HashSet<>();
     private int pinH = 0, gen = 0;
-    private String selectedVariantUrl = "";
     private TextView flashTv, nextBtn;
     private boolean resumeChecked = false;
     private float startBright, startVol;
     private int gesture = 0; // 1 brightness, 2 volume
     private AudioManager audio;
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
-    private WebView sniffer;
-    private Runnable sniffTimeout;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -343,20 +335,16 @@ public class PlayerActivity extends Base {
         if (i >= servers.length()) { allFailed(); return; }
         idx = i;
         started = false;
-        stopSniffer();
-        selectedVariantUrl = "";
         Extractor.Resolved cached = resolved.get(i);
         if (cached != null) { play(cached); return; }
         JSONObject s = servers.optJSONObject(i);
         status("جاري تجهيز " + serverName(i) + " (" + (i + 1) + "/" + servers.length() + ")...");
-        final String url = s.optString("url"), ua = s.optString("ua"), referer = s.optString("referer");
+        final String url = s.optString("url"), ua = s.optString("ua");
         final int g = gen;
         probing.add(i);
         Api.IO.execute(() -> {
             Extractor.Resolved r = null;
             try { r = Extractor.resolve(url, ua); } catch (Exception ignored) {}
-            if (r != null && !referer.isEmpty() && (r.referer == null || r.referer.isEmpty()))
-                r = new Extractor.Resolved(r.url, r.ua, referer);
             final Extractor.Resolved fr = r;
             final List<Extractor.Variant> vs = fr == null ? null : Extractor.variants(fr);
             runOnUiThread(() -> {
@@ -364,135 +352,30 @@ public class PlayerActivity extends Base {
                 probing.remove(i);
                 if (fr != null) { resolved.put(i, fr); variants.put(i, vs); }
                 if (idx != i) return;
-                if (fr == null) sniff(i, url, g);
+                if (fr == null) { if (autoChain) startServer(i + 1); else { status(""); webFallback(i); } }
                 else play(fr);
             });
         });
     }
 
-    /**
-     * Last resort extraction: load the embed page in a hidden WebView and
-     * capture the stream URL its own player requests, then play that link
-     * in the internal player. The WebView never shows video itself.
-     */
-    private void sniff(int i, String url, int g) {
-        if (isFinishing() || g != gen || idx != i) return;
-        status("جاري سحب البث من " + serverName(i) + "...");
-        stopSniffer();
-        final boolean[] done = {false};
-        WebView w = new WebView(this);
-        sniffer = w;
-        w.setAlpha(0f);
-        root.addView(w, new FrameLayout.LayoutParams(-1, -1));
-        WebSettings ws = w.getSettings();
-        ws.setJavaScriptEnabled(true);
-        ws.setDomStorageEnabled(true);
-        ws.setMediaPlaybackRequiresUserGesture(false);
-        ws.setUserAgentString(Api.BROWSER_UA);
-        ws.setLoadsImagesAutomatically(true);
-        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        android.webkit.CookieManager.getInstance().setAcceptCookie(true);
-        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
-        String referer = servers.optJSONObject(i) == null ? "" : servers.optJSONObject(i).optString("referer");
-        w.setWebViewClient(new WebViewClient() {
-            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
-                String u = req.getUrl() == null ? "" : req.getUrl().toString();
-                String low = u.toLowerCase(Locale.US);
-                if (!done[0] && (low.contains(".m3u8") || low.contains(".mp4") || low.contains("/master") || low.contains("playlist"))
-                        && !low.contains("thumb") && !low.contains("preview") && !low.contains(".jpg") && !low.contains(".png") && !low.contains(".css") && !low.contains(".js")) {
-                    done[0] = true;
-                    String ref = req.getRequestHeaders() == null ? null : req.getRequestHeaders().get("Referer");
-                    if (ref == null || ref.isEmpty()) {
-                        try { URI uri = new URI(url); ref = uri.getScheme() + "://" + uri.getHost() + "/"; } catch (Exception ignored) {}
-                    }
-                    String ua = req.getRequestHeaders() == null ? null : req.getRequestHeaders().get("User-Agent");
-                    Extractor.Resolved r = new Extractor.Resolved(u, ua == null || ua.isEmpty() ? Api.BROWSER_UA : ua, ref);
-                    ui.post(() -> {
-                        if (isFinishing() || g != gen || idx != i) return;
-                        stopSniffer();
-                        resolved.put(i, r);
-                        Api.IO.execute(() -> {
-                            List<Extractor.Variant> vs = Extractor.variants(r);
-                            ui.post(() -> { if (g == gen) variants.put(i, vs); });
-                        });
-                        play(r);
-                    });
-                }
-                return super.shouldInterceptRequest(view, req);
-            }
-            @Override public void onPageFinished(WebView view, String pageUrl) {
-                nudge(view, done, i, url, g);
-            }
-        });
-        Map<String, String> headers = new HashMap<>();
-        if (!referer.isEmpty()) headers.put("Referer", referer);
-        w.loadUrl(url, headers);
-        sniffTimeout = () -> {
-            if (done[0] || isFinishing() || g != gen || idx != i) return;
-            done[0] = true;
-            stopSniffer();
-            if (autoChain && i + 1 < servers.length()) startServer(i + 1);
-            else if (autoChain) allFailed();
-            else { status("تعذر استخراج البث من " + serverName(i) + "\nاختر سيرفراً آخر من ☰ السيرفرات"); pv.showController(); }
-        };
-        ui.postDelayed(sniffTimeout, 40000);
-    }
-
-    private void nudge(WebView view, boolean[] done, int i, String url, int g) {
-        if (done[0] || isFinishing() || g != gen || idx != i || sniffer != view) return;
-        view.evaluateJavascript(
-                "(function(){try{document.querySelectorAll('video').forEach(function(v){v.muted=true;var p=v.play&&v.play();p&&p.catch&&p.catch(function(){});});}catch(e){}"
-                + "try{var b=document.querySelector('.vjs-big-play-button,.jw-icon-display,.plyr__control--overlaid,button[class*=play],[id*=play]');b&&b.click();}catch(e){}"
-                + "try{if(window.jwplayer){var p=jwplayer();p&&p.play&&p.play();}}catch(e){}"
-                + "try{var v=document.querySelector('video');if(v&&(v.currentSrc||v.src))return v.currentSrc||v.src;}catch(e){}"
-                + "try{if(window.jwplayer){var pl=jwplayer().getPlaylist&&jwplayer().getPlaylist();if(pl&&pl[0]&&pl[0].sources&&pl[0].sources[0])return pl[0].sources[0].file;}}catch(e){}"
-                + "return '';})()",
-                value -> {
-                    if (done[0] || value == null) return;
-                    String u = value.replace("\\/", "/").replaceAll("^\"|\"$", "");
-                    String low = u.toLowerCase(Locale.US);
-                    if ((low.contains(".m3u8") || low.contains(".mp4")) && low.startsWith("http")) {
-                        done[0] = true;
-                        String ref;
-                        try { URI uri = new URI(url); ref = uri.getScheme() + "://" + uri.getHost() + "/"; } catch (Exception e) { ref = null; }
-                        Extractor.Resolved r = new Extractor.Resolved(u, Api.BROWSER_UA, ref);
-                        if (isFinishing() || g != gen || idx != i) return;
-                        stopSniffer();
-                        resolved.put(i, r);
-                        play(r);
-                    }
-                });
-        ui.postDelayed(() -> nudge(view, done, i, url, g), 3000);
-    }
-
-    private void stopSniffer() {
-        if (sniffTimeout != null) { ui.removeCallbacks(sniffTimeout); sniffTimeout = null; }
-        if (sniffer != null) {
-            try { sniffer.stopLoading(); root.removeView(sniffer); sniffer.destroy(); } catch (Exception ignored) {}
-            sniffer = null;
-        }
-    }
-
     private static boolean webOnly(String u) {
         String l = u.toLowerCase(Locale.US);
-        return l.contains("mail.ru");
+        return l.contains("ok.ru") || l.contains("mail.ru");
     }
 
     /** Once playback starts, look up the qualities of the other servers in the background. */
     private void probeOthers() {
         final int g = gen;
-        for (int k = 0; k < Math.min(servers.length(), 12); k++) {
+        for (int k = 0; k < servers.length(); k++) {
             final int i = k;
             if (resolved.containsKey(i) || probing.contains(i) || variants.containsKey(i)) continue;
             JSONObject s = servers.optJSONObject(i);
-            final String url = s.optString("url"), ua = s.optString("ua"), referer = s.optString("referer");
+            final String url = s.optString("url"), ua = s.optString("ua");
             if (webOnly(url)) continue;
             probing.add(i);
             Api.IO.execute(() -> {
                 Extractor.Resolved r = null;
                 try { r = Extractor.resolve(url, ua); } catch (Exception ignored) {}
-                if (r != null && !referer.isEmpty() && (r.referer == null || r.referer.isEmpty()))
-                    r = new Extractor.Resolved(r.url, r.ua, referer);
                 final Extractor.Resolved fr = r;
                 final List<Extractor.Variant> vs = fr == null ? new ArrayList<>() : Extractor.variants(fr);
                 runOnUiThread(() -> {
@@ -589,13 +472,7 @@ public class PlayerActivity extends Base {
     private List<Integer> heights(int s) {
         List<Integer> hs = new ArrayList<>();
         List<Extractor.Variant> vs = variants.get(s);
-        if (vs != null) for (Extractor.Variant v : vs) if (v.h > 0 && !hs.contains(v.h)) hs.add(v.h);
-        JSONObject server = servers.optJSONObject(s);
-        if (server != null) {
-            int named = Extractor.heightOf(server.optString("name"));
-            if (named <= 0) named = Extractor.heightOf(server.optString("url"));
-            if (named > 0 && !hs.contains(named)) hs.add(named);
-        }
+        if (vs != null) for (Extractor.Variant v : vs) if (!hs.contains(v.h)) hs.add(v.h);
         if (s == idx && player != null) {
             for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
                 if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
@@ -614,86 +491,48 @@ public class PlayerActivity extends Base {
         if (player == null) return;
         androidx.media3.common.TrackSelectionParameters.Builder pb = player.getTrackSelectionParameters().buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_VIDEO);
-        if (pinH > 0 && selectedVariantUrl.isEmpty()) pb.setMaxVideoSize(Integer.MAX_VALUE, pinH).setMinVideoSize(0, pinH);
+        if (pinH > 0) pb.setMaxVideoSize(Integer.MAX_VALUE, pinH).setMinVideoSize(0, pinH);
         else pb.clearVideoSizeConstraints().setMinVideoSize(0, 0);
         player.setTrackSelectionParameters(pb.build());
-    }
-
-    private void startVariant(int server, Extractor.Variant v) {
-        if (player != null && started) resumeAt = player.getCurrentPosition();
-        autoChain = false;
-        pinH = v.h;
-        selectedVariantUrl = v.url;
-        idx = server;
-        started = false;
-        Extractor.Resolved base = resolved.get(server);
-        JSONObject s = servers.optJSONObject(server);
-        String ua = base != null ? base.ua : (s == null ? "" : s.optString("ua"));
-        String referer = base != null ? base.referer : (s == null ? "" : s.optString("referer"));
-        play(new Extractor.Resolved(v.url, ua, referer));
     }
 
     private void qualityDialog() {
         if (player == null) { Toast.makeText(this, "انتظر بدء التشغيل", Toast.LENGTH_SHORT).show(); return; }
         if (started) probeOthers();
-        // One entry per quality across every server: several hosters carry
-        // the same episode at 720p, 480p... and each is its own server, so
-        // the current server alone often looks single-quality. Choosing a
-        // quality plays it from the best server that offers it.
-        Map<Integer, Extractor.Variant> variantByHeight = new HashMap<>();
-        Map<Integer, Integer> serverByHeight = new HashMap<>();
+        final List<String> names = new ArrayList<>();
+        final List<int[]> acts = new ArrayList<>();
+        names.add("تلقائي (حسب سرعة الإنترنت)"); acts.add(new int[]{-1, 0});
+        int checked = pinH == 0 ? 0 : -1;
         List<Integer> order = new ArrayList<>();
         order.add(idx);
         for (int i = 0; i < servers.length(); i++) if (i != idx) order.add(i);
         for (int s : order) {
-            List<Extractor.Variant> vs = variants.get(s);
-            if (vs != null) for (Extractor.Variant v : vs) {
-                if (v.h <= 0) continue;
-                if (!serverByHeight.containsKey(v.h)) {
-                    serverByHeight.put(v.h, s);
-                    variantByHeight.put(v.h, v);
-                }
+            for (int h : heights(s)) {
+                if (s == idx && h == pinH) checked = names.size();
+                names.add((s == idx ? "▶ " : "") + qLabel(h) + "  —  " + serverName(s));
+                acts.add(new int[]{s, h});
             }
-            for (int h : heights(s)) if (!serverByHeight.containsKey(h)) serverByHeight.put(h, s);
         }
-        List<Integer> hs = new ArrayList<>(serverByHeight.keySet());
-        Collections.sort(hs, (a, b) -> b - a);
         int pending = 0;
         for (int i = 0; i < servers.length(); i++) if (probing.contains(i)) pending++;
-        if (hs.isEmpty()) {
+        if (names.size() == 2 && pending == 0) {
             new AlertDialog.Builder(this).setTitle("الجودة")
-                    .setMessage(pending > 0 ? "جاري فحص الجودات..." : "هذا المصدر يوفر جودة واحدة فقط.")
+                    .setMessage((servers.length() == 1 ? "هذا المصدر" : "سيرفرات هذه الحلقة") + " يوفر جودة واحدة فقط: " + qLabel(acts.get(1)[1])
+                            + "\nالمصدر نفسه لا يعطي جودات أخرى لهذه الحلقة، فلا يمكن اختيار غيرها.")
                     .setPositiveButton("حسناً", null).show();
             return;
         }
-        final List<String> names = new ArrayList<>();
-        names.add("تلقائي (حسب سرعة الإنترنت)");
-        int checked = pinH == 0 && selectedVariantUrl.isEmpty() ? 0 : -1;
-        for (int h : hs) {
-            if (h == pinH) checked = names.size();
-            names.add(qLabel(h));
-        }
-        String t = "الجودة" + (pending > 0 ? "  (جاري فحص " + pending + "...)" : "");
+        String t = "اختر الجودة" + (pending > 0 ? "  (جاري فحص " + pending + " سيرفر...)" : "");
         new AlertDialog.Builder(this).setTitle(t)
                 .setSingleChoiceItems(names.toArray(new String[0]), checked, (d, w) -> {
                     d.dismiss();
-                    if (w == 0) {
-                        pinH = 0;
-                        if (!selectedVariantUrl.isEmpty()) {
-                            if (player != null && started) resumeAt = player.getCurrentPosition();
-                            startServer(idx);
-                        } else applyPin();
-                        return;
-                    }
-                    int h = hs.get(w - 1);
-                    int s = serverByHeight.get(h);
-                    Extractor.Variant v = variantByHeight.get(h);
+                    int[] a = acts.get(w);
+                    if (a[0] < 0) { pinH = 0; applyPin(); return; }
+                    pinH = a[1];
+                    if (a[0] == idx) { applyPin(); return; }
                     if (player != null && started) resumeAt = player.getCurrentPosition();
-                    if (v != null) { startVariant(s, v); return; }
-                    pinH = h;
-                    if (s == idx && selectedVariantUrl.isEmpty()) { applyPin(); return; }
                     autoChain = false;
-                    startServer(s);
+                    startServer(a[0]);
                 }).show();
     }
 
@@ -733,12 +572,23 @@ public class PlayerActivity extends Base {
 
     private void allFailed() {
         status("");
-        new AlertDialog.Builder(this).setTitle("تعذر التشغيل")
-                .setMessage("لم أستطع استخراج رابط بث مباشر من السيرفرات. جرّب سيرفراً آخر أو أعد المحاولة.")
-                .setPositiveButton("السيرفرات", (d, w) -> serversDialog())
-                .setNeutralButton("إعادة المحاولة", (d, w) -> { autoChain = true; resolved.clear(); variants.clear(); startServer(0); })
+        new AlertDialog.Builder(this).setTitle("تعذر التشغيل المباشر")
+                .setMessage("لم أستطع استخراج رابط مباشر من السيرفرات. افتح أحدها في المشغل البديل؟")
+                .setPositiveButton("المشغل البديل", (d, w) -> webFallback(0))
                 .setNegativeButton("رجوع", (d, w) -> finish())
                 .setCancelable(false).show();
+    }
+
+    private void webFallback(int i) {
+        String[] n = new String[servers.length()];
+        for (int k = 0; k < n.length; k++) n[k] = serverName(k);
+        new AlertDialog.Builder(this).setTitle("اختر سيرفراً للمشغل البديل").setItems(n, (d, w) -> {
+            Intent in = new Intent(this, WebPlayerActivity.class);
+            in.putExtra("url", servers.optJSONObject(w).optString("url"));
+            in.putExtra("title", title);
+            startActivity(in);
+            finish();
+        }).setNegativeButton("إلغاء", null).show();
     }
 
     // ---------- seasons & episodes side panel ----------
@@ -850,16 +700,9 @@ public class PlayerActivity extends Base {
         JSONArray seasons = ctx.optJSONArray("seasons");
         if (!kr && seasons != null && seasons.optJSONObject(ctx.optInt("season")) != null) seasonName = " • " + seasons.optJSONObject(ctx.optInt("season")).optString("name");
         final String newTitle = ctx.optString("series") + seasonName + " • الحلقة " + n;
-        String slug = "";
-        JSONArray eps = ctx.optJSONArray("eps");
-        if (eps != null) for (int i = 0; i < eps.length(); i++) {
-            JSONObject e = eps.optJSONObject(i);
-            if (e != null && id.equals(e.optString("id"))) { slug = e.optString("slug"); break; }
-        }
-        final String epSlug = slug;
         Api.IO.execute(() -> {
             try {
-                JSONArray s = kr ? Nav.krServers(id) : Nav.movServers(id, epSlug);
+                JSONArray s = kr ? Nav.krServers(id) : Nav.movServers(id);
                 runOnUiThread(() -> {
                     if (s.length() == 0) { status("لا توجد سيرفرات لهذه الحلقة"); return; }
                     servers = s; title = newTitle; titleTv.setText(newTitle);
